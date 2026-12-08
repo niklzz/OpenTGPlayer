@@ -1,0 +1,56 @@
+name: OpenTGPlayer
+options:
+  bundleIdPrefix: com.opentgplayer
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: true
+
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1.0"  # alpha
+    CURRENT_PROJECT_VERSION: "1"
+    DEVELOPMENT_TEAM: ""
+
+targets:
+  OpenTGPlayer:
+    type: application
+    platform: iOS
+    sources:
+      - path: OpenTGPlayer
+    dependencies:
+      - framework: build/TDLibFramework.xcframework
+        embed: false
+      - sdk: libc++.tbd
+      - sdk: libz.tbd
+    configFiles:
+      Debug: Config/Secrets.xcconfig
+      Release: Config/Secrets.xcconfig
+    info:
+      path: OpenTGPlayer/Info.plist
+      properties:
+        CFBundleDisplayName: OpenTGPlayer
+        CFBundleDevelopmentRegion: en
+        CFBundleLocalizations: [en, ru]
+        TelegramApiId: $(TELEGRAM_API_ID)
+        TelegramApiHash: $(TELEGRAM_API_HASH)
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSRequiresIPhoneOS: true
+        UILaunchScreen: {}
+        UIBackgroundModes: [audio]
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UIRequiresFullScreen: true
+        ITSAppUsesNonExemptEncryption: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.opentgplayer.app
+        TARGETED_DEVICE_FAMILY: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        GENERATE_INFOPLIST_FILE: NO
+        ENABLE_BITCODE: NO
+        SWIFT_STRICT_CONCURRENCY: minimal
+    scheme: {}

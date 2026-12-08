@@ -1,0 +1,145 @@
+import SwiftUI
+
+enum AppTab: Hashable {
+    case home, search, library
+}
+
+struct RootView: View {
+    @EnvironmentObject private var telegram: TelegramService
+    @EnvironmentObject private var library: LibraryStore
+    @EnvironmentObject private var player: PlayerController
+    @Environment(\.scenePhase) private var scenePhase
+    @AppStorage("didFinishSetup") private var didFinishSetup = false
+
+    var body: some View {
+        Group {
+            if didFinishSetup {
+                MainView()
+            } else {
+                WelcomeFlow { didFinishSetup = true }
+            }
+        }
+        .tint(.accent)
+        .onChange(of: telegram.step) { step in
+            guard step == .ready else { return }
+            if library.storage == nil {
+                Task { await library.pickStorageIfObvious() }
+            } else {
+                library.syncAll()
+            }
+        }
+        .onReceive(library.$songs) { songs in player.refresh(from: songs) }
+        .onChange(of: scenePhase) { phase in
+            Log.setActive(phase == .active)
+            Log.info("app", "scene \(phase)")
+            if phase == .active && telegram.isReady { library.syncIfStale() }
+        }
+    }
+}
+
+struct MainView: View {
+    @EnvironmentObject private var library: LibraryStore
+    @EnvironmentObject private var player: PlayerController
+    @State private var tab: AppTab = .home
+    @State private var showPlayer = false
+    @ObservedObject private var requests = RequestStore.shared
+    @State private var showCreate = false
+    @State private var namingPlaylist = false
+    @State private var newPlaylistName = ""
+
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            ZStack {
+                page(.home) { HomeView(openSearch: { tab = .search }) }
+                page(.search) { SearchView() }
+                page(.library) { LibraryHomeView(openSearch: { tab = .search }) }
+            }
+            FloatingDock(tab: $tab, showPlayer: $showPlayer, onCreate: { showCreate = true })
+        }
+        .background(Color.bg.ignoresSafeArea())
+        .sheet(isPresented: $showCreate) {
+            CreateSheet(
+                playlist: {
+                    showCreate = false
+                    newPlaylistName = ""
+                    namingPlaylist = true
+                },
+                album: {
+                    showCreate = false
+                    tab = .search
+                })
+        }
+        .alert("Add to TG Library", isPresented: Binding(get: { requests.sendError != nil }, set: { if !$0 { requests.sendError = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(requests.sendError ?? "")
+        }
+        .alert("New Playlist", isPresented: $namingPlaylist) {
+            TextField("Name", text: $newPlaylistName)
+            Button("Cancel", role: .cancel) {}
+            // ponytail: lands on the Library tab, not inside the new playlist; open it if that's missed
+            Button("Create") {
+                library.createPlaylist(newPlaylistName)
+                tab = .library
+            }
+        }
+        .ignoresSafeArea(.keyboard, edges: .bottom)
+        .fullScreenCover(isPresented: $showPlayer) {
+            NowPlayingView()
+        }
+        .alert("Download failed", isPresented: Binding(
+            get: { library.downloadError != nil },
+            set: { if !$0 { library.downloadError = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(library.downloadError ?? "")
+        }
+    }
+
+    /// Every tab keeps its own navigation history while another tab is showing.
+    private func page<Content: View>(_ which: AppTab, @ViewBuilder content: () -> Content) -> some View {
+        NavigationStack { content() }
+            .opacity(tab == which ? 1 : 0)
+            .allowsHitTesting(tab == which)
+            .accessibilityHidden(tab != which)
+    }
+}
+
+/// "Create" in the tab bar: a playlist of your songs, or an album from the catalog for your server to fetch.
+struct CreateSheet: View {
+    var playlist: () -> Void
+    var album: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            row("Playlist", "Gather songs from your library", icon: "music.note.list", action: playlist)
+            row("Album from the Catalog", "Find an album and your server adds it to your library", icon: "square.and.arrow.down", action: album)
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 24)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .background(Color.bg2.ignoresSafeArea())
+        .presentationDetents([.height(200)])
+        .presentationDragIndicator(.visible)
+    }
+
+    private func row(_ title: LocalizedStringKey, _ subtitle: LocalizedStringKey, icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 14) {
+                Image(systemName: icon)
+                    .font(.system(size: 21))
+                    .foregroundColor(.fg)
+                    .frame(width: 52, height: 52)
+                    .background(Circle().fill(Color.fill))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.system(size: 17, weight: .semibold)).foregroundColor(.fg)
+                    Text(subtitle).font(.system(size: 13)).foregroundColor(.fg2)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.vertical, 10)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}

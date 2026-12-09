@@ -222,6 +222,19 @@ final class PlayerController: ObservableObject {
         }
     }
 
+    #if DEBUG
+    /// Previews and tests: shows this queue as if it were playing, without loading anything.
+    func stage(_ songs: [Song], at start: Int = 0, playing: Bool = true, time: Double = 0) {
+        queue = songs
+        index = start
+        isPlaying = playing
+        isLoading = false
+        errorText = nil
+        duration = songs.indices.contains(start) ? Double(songs[start].duration) : 0
+        clock.time = time
+    }
+    #endif
+
     func play(at queueIndex: Int) {
         guard queue.indices.contains(queueIndex) else { return }
         index = queueIndex

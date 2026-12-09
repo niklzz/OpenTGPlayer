@@ -49,10 +49,14 @@ final class LibraryStore: ObservableObject {
         return folder
     }()
 
-    private init() {
+    private convenience init() {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         try? FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
-        let path = support.appendingPathComponent("library.sqlite").path
+        self.init(path: support.appendingPathComponent("library.sqlite").path)
+    }
+
+    /// `readAllNow`: read everything, search lookups included, before returning (previews and tests: no async reload).
+    init(path: String, readAllNow: Bool = false) {
         db = SQLiteDB(path: path)
         reader = SQLiteDB(path: path)
         createSchema()
@@ -61,9 +65,9 @@ final class LibraryStore: ObservableObject {
         reloadLikedCatalog()
         // The first frame draws the library as it is: read here once, without the search lookups,
         // which the reload right after builds off the main thread.
-        apply(LibraryIndex.read(db, chat: syncedChatId, search: false))
+        apply(LibraryIndex.read(db, chat: syncedChatId, search: readAllNow))
         playlists = Self.readPlaylists(db)
-        reloadLibrary()
+        if !readAllNow { reloadLibrary() }
         reloadLinks()
     }
 

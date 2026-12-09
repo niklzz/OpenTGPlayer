@@ -14,3 +14,5 @@ xcuserdata/
 .swiftpm/
 # Logs pulled off the phone (scripts/pull-logs.sh)
 logs/
+# Snapshot test references: local only (scripts/test.sh --record redraws them)
+Tests/OpenTGPlayerTests/__Snapshots__/

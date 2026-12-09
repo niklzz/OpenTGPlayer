@@ -11,15 +11,22 @@ struct OpenTGPlayerApp: App {
         URLCache.shared = URLCache(memoryCapacity: 16 * 1024 * 1024, diskCapacity: 300 * 1024 * 1024)
     }
 
+    /// Unit and snapshot tests run inside the app: it then stays blank, without Telegram or a sync.
+    private static let underTests = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+
     var body: some Scene {
         WindowGroup {
-            RootView()
-                .environmentObject(telegram)
-                .environmentObject(library)
-                .environmentObject(player)
-                .onAppear {
-                    telegram.startIfPossible()
-                }
+            if Self.underTests {
+                Color.clear
+            } else {
+                RootView()
+                    .environmentObject(telegram)
+                    .environmentObject(library)
+                    .environmentObject(player)
+                    .onAppear {
+                        telegram.startIfPossible()
+                    }
+            }
         }
     }
 }

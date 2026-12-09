@@ -393,7 +393,7 @@ struct LibraryHomeView: View {
     private func entryLink<Content: View>(_ entry: LibraryEntry, @ViewBuilder label: () -> Content) -> some View {
         NavigationLink {
             if let catalog = entry.catalog {
-                CatalogAlbumDestination(album: catalog)
+                CatalogAlbumView(album: catalog)
             } else {
                 switch entry.collection {
                 case .all: SongsListView()

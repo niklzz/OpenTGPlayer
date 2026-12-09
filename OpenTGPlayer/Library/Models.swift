@@ -22,6 +22,9 @@ struct Song: Identifiable, Hashable {
     var albumKey: String? = nil
     var trackNo: Int = 0
     var trackUid: String? = nil   // our id of the recording (#tr_), from the caption
+    var sample: Catalog.Track? = nil   // a catalog song's 30-second preview (Song(sample:)), not a Telegram message
+
+    var isSample: Bool { sample != nil }
 
     static func makeId(chatId: Int64, messageId: Int64) -> String { "\(chatId)_\(messageId)" }
 

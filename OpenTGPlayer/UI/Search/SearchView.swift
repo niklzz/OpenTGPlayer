@@ -8,7 +8,6 @@ struct SearchView: View {
     @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var player: PlayerController
     @ObservedObject private var requests = RequestStore.shared
-    @ObservedObject private var preview = PreviewPlayer.shared
     @ObservedObject private var photos = ArtistPhotos.shared
     @State private var query = ""
     @State private var playlistTarget: Song?
@@ -45,7 +44,6 @@ struct SearchView: View {
         .sheet(item: $playlistTarget) { AddToPlaylistSheet(songs: [$0]) }
         .task(id: trimmed) { await searchCatalog(trimmed) }
         .task { if charts.isEmpty { charts = await Catalog.charts() } }
-        .onDisappear { PreviewPlayer.shared.stop() }
     }
 
     private var searchField: some View {
@@ -307,16 +305,16 @@ struct DeezerTrackRow: View {
     var detail: String? = nil   // instead of "Song · artist", e.g. the album on an artist's page
 
     @ObservedObject private var requests = RequestStore.shared
-    @ObservedObject private var preview = PreviewPlayer.shared
+    @EnvironmentObject private var player: PlayerController
     @State private var asking = false
 
     var body: some View {
         let request = requests.requests.first { $0.itunesTrack != nil && CatalogMatch.key($0.title) == CatalogMatch.key(track.title)
             && CatalogMatch.key($0.subtitle).contains(CatalogMatch.key(track.artist)) }
         HStack(spacing: 0) {
-            Button { preview.toggle(track.catalogTrack) } label: {
+            Button { player.playSample(track.catalogTrack) } label: {
                 ResultRow(title: track.title, detail: detail ?? String(localized: "Song · \(track.artist)"), cover: track.cover,
-                          current: preview.currentId == track.catalogTrack.id)
+                          current: player.current?.sample?.id == track.catalogTrack.id)
             }
             .buttonStyle(.plain)
             RequestButton(status: request?.status) {

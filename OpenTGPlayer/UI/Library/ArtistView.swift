@@ -9,6 +9,7 @@ struct ArtistView: View {
     @EnvironmentObject private var player: PlayerController
     @State private var playlistTarget: Song?
     @State private var catalog: [Catalog.Album] = []
+    @State private var fans: [String: Int] = [:]   // Deezer album fans, for sorting by popularity
     @State private var loading = true
     @ObservedObject private var photos = ArtistPhotos.shared
     @ObservedObject private var requests = RequestStore.shared
@@ -48,10 +49,10 @@ struct ArtistView: View {
                     }
                 }
                 if !shelves.albums.isEmpty {
-                    ArtistShelf(title: "Albums") { ForEach(shelves.albums) { album in CatalogAlbumLink(album: album).frame(width: 150) } }
+                    AlbumShelf(title: "Albums", albums: shelves.albums, artistName: name, fans: fans)
                 }
                 if !shelves.singles.isEmpty {
-                    ArtistShelf(title: "Singles & EPs") { ForEach(shelves.singles) { album in CatalogAlbumLink(album: album).frame(width: 150) } }
+                    AlbumShelf(title: "Singles & EPs", albums: shelves.singles, artistName: name, fans: fans)
                 }
                 if loading { HStack { Spacer(); ProgressView(); Spacer() }.padding(.top, 20) }
 
@@ -130,9 +131,12 @@ struct ArtistView: View {
 
 
     private func loadCatalog() async {
-        defer { loading = false }
-        guard let name = library.artist(topicId)?.name, let artist = await Catalog.findArtist(named: name) else { return }
-        catalog = (try? await Catalog.artistAlbums(artist.id)) ?? []
+        guard let name = library.artist(topicId)?.name else { loading = false; return }
+        fans = Deezer.savedAlbumFans.value(name) ?? [:]
+        async let fresh = Deezer.albumFans(artistNamed: name)
+        if let artist = await Catalog.findArtist(named: name) { catalog = (try? await Catalog.artistAlbums(artist.id)) ?? [] }
+        loading = false
+        fans = await fresh
     }
 
     @ViewBuilder
@@ -172,8 +176,8 @@ struct ArtistView: View {
     }
 }
 
-/// An artist's discography split for their page: what you have or asked for first (arriving and failed ones at the
-/// front), then the rest of the albums, then singles and EPs.
+/// An artist's discography split for their page: what you have or asked for (arriving and failed ones at the front),
+/// then the whole discography again — albums, then singles and EPs — yours marked by their badges.
 struct ArtistShelves {
     var yours: [Catalog.Album] = []
     var onlyMine: [Album] = []   // your albums the catalog didn't match
@@ -181,19 +185,19 @@ struct ArtistShelves {
     var singles: [Catalog.Album] = []
 
     @MainActor init(catalog: [Catalog.Album], mine: [Album], library: LibraryStore, requests: RequestStore) {
-        var busy: [Catalog.Album] = [], have: [Catalog.Album] = [], rest: [Catalog.Album] = []
+        var busy: [Catalog.Album] = [], have: [Catalog.Album] = []
         for album in catalog {
             switch CatalogAlbumStatus.of(album, library: library, requests: requests) {
             case .waiting, .adding, .failed: busy.append(album)
             case .inLibrary, .partial: have.append(album)
-            case .none: rest.append(album)
+            case .none: break
             }
         }
         yours = busy + have
         let matched = Set(catalog.compactMap { library.ownedAlbum($0)?.id })
         onlyMine = mine.filter { !matched.contains($0.id) }
-        albums = rest.filter { $0.kind == "album" }
-        singles = rest.filter { $0.kind != "album" }
+        albums = catalog.filter { $0.kind == "album" }
+        singles = catalog.filter { $0.kind != "album" }
     }
 }
 
@@ -214,6 +218,175 @@ struct ArtistShelf<Content: View>: View {
                     .padding(.horizontal, 20)
             }
         }
+    }
+}
+
+/// A shelf of the artist's catalog releases: the title opens them all on a page, ⋯ sorts them
+/// (docs/mockups/artist-albums.html).
+struct AlbumShelf: View {
+    let title: LocalizedStringKey
+    let albums: [Catalog.Album]
+    let artistName: String
+    let fans: [String: Int]
+
+    @AppStorage(AlbumSort.storageKey) private var sort: AlbumSort = .year
+    @AppStorage(AlbumSort.ascendingKey) private var ascending = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                NavigationLink { ArtistAlbumsPage(title: title, albums: albums, artistName: artistName, fans: fans) } label: {
+                    HStack(spacing: 5) {
+                        Text(title).font(.system(size: 22, weight: .bold)).foregroundColor(.fg)
+                        Image(systemName: "chevron.right").font(.system(size: 15, weight: .semibold)).foregroundColor(.fg2)
+                    }
+                }
+                .buttonStyle(.plain)
+                Spacer()
+                AlbumSortMenu {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundColor(.accent)
+                        .frame(width: 30, height: 30)
+                        .background(Circle().fill(Color.fill))
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 22)
+            .padding(.bottom, 12)
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(alignment: .top, spacing: 14) {
+                    ForEach(sort.sorted(albums, ascending: ascending, fans: fans)) { CatalogAlbumLink(album: $0).frame(width: 150) }
+                }
+                .padding(.horizontal, 20)
+            }
+        }
+    }
+}
+
+/// All of an artist's albums (or singles and EPs) in a grid, sorted from the top right corner.
+struct ArtistAlbumsPage: View {
+    let title: LocalizedStringKey
+    let albums: [Catalog.Album]
+    let artistName: String
+    let fans: [String: Int]
+
+    @AppStorage(AlbumSort.storageKey) private var sort: AlbumSort = .year
+    @AppStorage(AlbumSort.ascendingKey) private var ascending = false
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(title).font(.system(size: 30, weight: .bold)).foregroundColor(.fg).padding(.top, 4)
+                Text(verbatim: "\(artistName) · \(albums.count)").font(.system(size: 13)).foregroundColor(.fg2).padding(.bottom, 14)
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible())], alignment: .leading, spacing: 18) {
+                    ForEach(sort.sorted(albums, ascending: ascending, fans: fans)) { CatalogAlbumLink(album: $0) }
+                }
+            }
+            .padding(.horizontal, 20)
+        }
+        .background(Color.bg)
+        .navigationTitle("")
+        .navigationBarTitleDisplayMode(.inline)
+        .dockSpace()
+        .toolbar {
+            ToolbarItem(placement: .navigationBarTrailing) {
+                AlbumSortMenu { Image(systemName: "line.3.horizontal.decrease.circle").font(.system(size: 18)) }
+            }
+        }
+    }
+}
+
+/// ⋯ / three lines: Release Year, Popularity, Alphabetical; tapping the chosen one again reverses it. One choice for
+/// albums and singles on every artist.
+struct AlbumSortMenu<Label: View>: View {
+    @ViewBuilder let label: () -> Label
+
+    @AppStorage(AlbumSort.storageKey) private var sort: AlbumSort = .year
+    @AppStorage(AlbumSort.ascendingKey) private var ascending = false
+
+    var body: some View {
+        Menu {
+            Section("Sort Albums") {
+                ForEach(AlbumSort.allCases, id: \.self) { option in
+                    Button {
+                        if option == sort { ascending.toggle() } else { sort = option; ascending = option.startsAscending }
+                    } label: {
+                        Text(option.name)
+                        if option == sort {
+                            Text(option.direction(ascending))
+                            Image(systemName: ascending ? "arrow.up" : "arrow.down")
+                        }
+                    }
+                }
+            }
+        } label: { label() }
+        .accessibilityLabel("Sort")
+    }
+}
+
+enum AlbumSort: String, CaseIterable {
+    case year, popularity, title
+
+    static let storageKey = "albumSort", ascendingKey = "albumSortAscending"
+
+    var name: LocalizedStringKey {
+        switch self {
+        case .year: return "Release Year"
+        case .popularity: return "Popularity"
+        case .title: return "Alphabetical"
+        }
+    }
+
+    var startsAscending: Bool { self == .title }   // newest first, most popular first, A to Z
+
+    func direction(_ ascending: Bool) -> LocalizedStringKey {
+        switch self {
+        case .year: return ascending ? "Oldest first" : "Newest first"
+        case .popularity: return ascending ? "Least popular first" : "Most popular first"
+        case .title: return ascending ? "A to Z" : "Z to A"
+        }
+    }
+
+    func sorted(_ albums: [Catalog.Album], ascending: Bool, fans: [String: Int]) -> [Catalog.Album] {
+        let byTitle = { (a: Catalog.Album, b: Catalog.Album) in a.title.localizedStandardCompare(b.title) == .orderedAscending }
+        switch self {
+        case .year:
+            return albums.sorted { a, b in
+                let (x, y) = (a.year ?? 0, b.year ?? 0)
+                return x != y ? (ascending ? x < y : x > y) : byTitle(a, b)
+            }
+        case .title:
+            return albums.sorted { ascending ? byTitle($0, $1) : byTitle($1, $0) }
+        case .popularity:
+            let count = Dictionary(albums.map { ($0.id, Self.fans(of: $0, in: fans)) }, uniquingKeysWith: { first, _ in first })
+            return albums.sorted { a, b in
+                switch (count[a.id] ?? nil, count[b.id] ?? nil) {
+                case let (x?, y?) where x != y: return ascending ? x < y : x > y
+                case (.some, nil): return true    // not on Deezer: last, whichever way
+                case (nil, .some): return false
+                default: return (a.year ?? 0) > (b.year ?? 0)
+                }
+            }
+        }
+    }
+
+    /// Titles as both sides spell them: iTunes adds " - Single" / " - EP", punctuation differs
+    /// ("Road to Revolution: Live at…" on iTunes, "Road to Revolution (Live at…)" on Deezer).
+    static func key(_ title: String) -> String {
+        var title = title
+        for suffix in [" - Single", " - EP"] where title.hasSuffix(suffix) { title.removeLast(suffix.count) }
+        return title.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+            .components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }.joined(separator: " ")
+    }
+
+    /// Fans on Deezer: the same title, else the title without its brackets ("Papercuts (Singles Collection…)" →
+    /// "Papercuts"). nil: Deezer doesn't have it. ponytail: an edition without its own Deezer page borrows the
+    /// original's fans; good enough for ordering.
+    static func fans(of album: Catalog.Album, in fans: [String: Int]) -> Int? {
+        if let count = fans[key(album.title)] { return count }
+        let bare = album.title.replacingOccurrences(of: #"\s*[(\[][^)\]]*[)\]]"#, with: "", options: .regularExpression)
+        return fans[key(bare)]
     }
 }
 
@@ -269,7 +442,7 @@ struct PopularTracks: View {
 
     init(artistName: String) {
         self.artistName = artistName
-        _tracks = State(initialValue: Deezer.SavedTop.tracks(artistName) ?? [])   // saved: no wait, no jump
+        _tracks = State(initialValue: Deezer.savedTop.value(artistName) ?? [])   // saved: no wait, no jump
     }
 
     var body: some View {
@@ -295,9 +468,9 @@ struct PopularTracks: View {
             }
         }
         .task(id: artistName) {
-            tracks = Deezer.SavedTop.tracks(artistName) ?? []
-            guard !Deezer.SavedTop.isFresh(artistName), let fresh = await Deezer.top(artistNamed: artistName) else { return }
-            Deezer.SavedTop.save(fresh, for: artistName)
+            tracks = Deezer.savedTop.value(artistName) ?? []
+            guard !Deezer.savedTop.isFresh(artistName), let fresh = await Deezer.top(artistNamed: artistName) else { return }
+            Deezer.savedTop.save(fresh, for: artistName)
             tracks = fresh
         }
     }

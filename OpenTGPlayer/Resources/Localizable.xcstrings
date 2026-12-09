@@ -2634,6 +2634,216 @@
           }
         }
       }
+    },
+    "Release Year": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Год выпуска"
+          }
+        }
+      }
+    },
+    "Popularity": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Популярность"
+          }
+        }
+      }
+    },
+    "Newest first": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сначала новые"
+          }
+        }
+      }
+    },
+    "Oldest first": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сначала старые"
+          }
+        }
+      }
+    },
+    "Most popular first": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сначала популярные"
+          }
+        }
+      }
+    },
+    "Least popular first": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сначала менее популярные"
+          }
+        }
+      }
+    },
+    "A to Z": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "А → Я"
+          }
+        }
+      }
+    },
+    "Z to A": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Я → А"
+          }
+        }
+      }
+    },
+    "Sort Albums": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сортировка альбомов"
+          }
+        }
+      }
+    },
+    "Sort": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сортировка"
+          }
+        }
+      }
+    },
+    "SAMPLE": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "СЭМПЛ"
+          }
+        }
+      }
+    },
+    "Sample": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сэмпл"
+          }
+        }
+      }
+    },
+    "Sample · iTunes": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сэмпл · iTunes"
+          }
+        }
+      }
+    },
+    "Sample · Deezer": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сэмпл · Deezer"
+          }
+        }
+      }
+    },
+    "Go to Album": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Перейти к альбому"
+          }
+        }
+      }
+    },
+    "Album not found in the catalog": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Альбом не найден в каталоге"
+          }
+        }
+      }
+    },
+    "This song has no preview.": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "У этой песни нет сэмпла."
+          }
+        }
+      }
+    },
+    "By Artist": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "По исполнителю"
+          }
+        }
+      }
+    },
+    "Most Albums": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Больше альбомов"
+          }
+        }
+      }
+    },
+    "Fewest first": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сначала меньше"
+          }
+        }
+      }
+    },
+    "Most first": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сначала больше"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

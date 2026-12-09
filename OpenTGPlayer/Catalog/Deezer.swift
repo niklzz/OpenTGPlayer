@@ -80,24 +80,46 @@ enum Deezer {
         return tracks.isEmpty ? nil : tracks
     }
 
-    /// "Popular" lists saved by artist name, so an artist page shows them at once; Deezer is asked again after a week.
+    /// Fans of each of the artist's releases, by `AlbumSort.key` of the title: how popular an album is (iTunes doesn't
+    /// say). Saved like the Popular list, so sorting by popularity shows at once and doesn't jump on each visit.
+    @MainActor static func albumFans(artistNamed name: String) async -> [String: Int] {
+        let saved = savedAlbumFans.value(name)
+        if let saved, savedAlbumFans.isFresh(name) { return saved }
+        guard let artist = await artist(named: name),
+              let rows = try? await get("artist/\(artist.id)/albums", ["limit": "200"]), !rows.isEmpty else { return saved ?? [:] }
+        var fans: [String: Int] = [:]
+        for row in rows {
+            let key = AlbumSort.key(row.string("title"))
+            fans[key] = max(fans[key] ?? 0, row.int("fans"))
+        }
+        savedAlbumFans.save(fans, for: name)
+        return fans
+    }
+
+    static let savedTop = Saved<[Track]>("popular-tracks.json")
+    static let savedAlbumFans = Saved<[String: Int]>("album-fans.json")
+
+    /// What Deezer said about an artist, saved by artist name, so a page shows it at once; asked again after a week.
     /// Main thread only. ponytail: one JSON file rewritten whole on each save; fine for hundreds of artists.
-    enum SavedTop {
-        private struct Entry: Codable { let at: Date; let tracks: [Track] }
-        private static let maxAge: TimeInterval = 7 * 24 * 3600
-        private static let file = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("popular-tracks.json")
-        private static var entries: [String: Entry] =
-            (try? JSONDecoder().decode([String: Entry].self, from: Data(contentsOf: file))) ?? [:]
+    final class Saved<Value: Codable> {
+        private struct Entry: Codable { let at: Date; let value: Value }
+        private let maxAge: TimeInterval = 7 * 24 * 3600
+        private let file: URL
+        private var entries: [String: Entry]
 
-        static func tracks(_ artist: String) -> [Track]? { entries[CatalogMatch.key(artist)]?.tracks }
+        init(_ name: String) {
+            file = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent(name)
+            entries = (try? JSONDecoder().decode([String: Entry].self, from: Data(contentsOf: file))) ?? [:]
+        }
 
-        static func isFresh(_ artist: String) -> Bool {
+        func value(_ artist: String) -> Value? { entries[CatalogMatch.key(artist)]?.value }
+
+        func isFresh(_ artist: String) -> Bool {
             entries[CatalogMatch.key(artist)].map { Date().timeIntervalSince($0.at) < maxAge } ?? false
         }
 
-        static func save(_ tracks: [Track], for artist: String) {
-            entries[CatalogMatch.key(artist)] = Entry(at: Date(), tracks: tracks)
+        func save(_ value: Value, for artist: String) {
+            entries[CatalogMatch.key(artist)] = Entry(at: Date(), value: value)
             try? JSONEncoder().encode(entries).write(to: file, options: .atomic)
         }
     }

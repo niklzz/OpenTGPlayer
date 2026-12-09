@@ -12,7 +12,8 @@ struct NowPlayingView: View {
     @State private var showQueue = false
     @State private var dragOffset: CGFloat = 0
     @State private var playlistTarget: Song?
-    @State private var artistTarget: Artist?
+    @State private var link: SongLink?   // the song's album or artist, over the player
+    @ObservedObject private var requests = RequestStore.shared
 
     var body: some View {
         ZStack {
@@ -40,7 +41,7 @@ struct NowPlayingView: View {
         )
         .sheet(item: $playlistTarget) { AddToPlaylistSheet(songs: [$0]) }
         .sheet(isPresented: $showQueue) { QueueSheet() }
-        .sheet(item: $artistTarget) { artist in NavigationStack { ArtistView(topicId: artist.id) } }
+        .sheet(item: $link) { SongLinkView(link: $0) }
     }
 
     @ViewBuilder
@@ -75,7 +76,7 @@ struct NowPlayingView: View {
                     titleBlock(song)
                     likeButton(song, liked: liked)
                     Menu {
-                        SongMenuItems(song: song, onAddToPlaylist: { playlistTarget = $0 })
+                        SongMenuItems(song: song, onAddToPlaylist: { playlistTarget = $0 }, onLink: { link = $0 })
                     } label: {
                         Image(systemName: "ellipsis")
                             .font(.system(size: 17, weight: .bold))
@@ -120,23 +121,54 @@ struct NowPlayingView: View {
 
     private func titleBlock(_ song: Song) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(song.title)
-                .font(.system(size: 22, weight: .semibold))
-                .lineLimit(1)
-            // The artist opens their page, when the song belongs to an artist of the storage.
-            if let artist = library.artist(song.topicId) {
-                Button { artistTarget = artist } label: {
-                    Text(song.displayArtist).font(.system(size: 20)).foregroundColor(Color.white.opacity(0.62)).lineLimit(1)
+            HStack(spacing: 6) {
+                Text(song.title)
+                    .font(.system(size: 22, weight: .semibold))
+                    .lineLimit(1)
+                if song.isSample { SampleTag() }
+            }
+            // The artist and the album open their pages (yours, else the catalog's).
+            Button { SongLinks.go(.artist, from: song) { link = $0 } } label: {
+                Text(song.displayArtist).font(.system(size: 20)).foregroundColor(Color.white.opacity(0.62)).lineLimit(1)
+            }
+            .buttonStyle(.plain)
+            if !song.album.isEmpty {
+                Button { SongLinks.go(.album, from: song) { link = $0 } } label: {
+                    Text(song.album).font(.system(size: 15)).foregroundColor(Color.white.opacity(0.5)).lineLimit(1)
                 }
                 .buttonStyle(.plain)
-            } else {
-                Text(song.displayArtist).font(.system(size: 20)).foregroundColor(Color.white.opacity(0.62)).lineLimit(1)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    /// ♡; on a sample it adds the song to the TG library, with the song's state beside it (⊕, waiting, TG cloud).
+    @ViewBuilder
     private func likeButton(_ song: Song, liked: Bool) -> some View {
+        if let sample = song.sample {
+            let state = OwnedState.of(sample, library: library, requests: requests)
+            let added: Bool = {
+                switch state {
+                case .missing, .requested(.failed): return false
+                default: return true
+                }
+            }()
+            StateBadge(state: state)
+            Button { if !added { requests.request(sample: sample) } } label: {
+                Image(systemName: added ? "heart.fill" : "heart")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundColor(.white)
+                    .frame(width: 36, height: 36)
+                    .background(Circle().fill(Color.white.opacity(0.14)))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Add to TG Library")
+        } else {
+            libraryLikeButton(song, liked: liked)
+        }
+    }
+
+    private func libraryLikeButton(_ song: Song, liked: Bool) -> some View {
         Button { library.toggleLike(song.id) } label: {
             Image(systemName: liked ? "heart.fill" : "heart")
                 .font(.system(size: 18, weight: .semibold))
@@ -150,6 +182,7 @@ struct NowPlayingView: View {
 
     /// Where the song plays from, between the times: the phone, or Telegram.
     private func source(_ song: Song) -> String {
+        if let sample = song.sample { return sample.id < 0 ? String(localized: "Sample · Deezer") : String(localized: "Sample · iTunes") }
         if song.isDownloaded { return String(localized: "↓ On iPhone") }
         return player.isLoading ? String(localized: "Loading…") : String(localized: "From TG")
     }

@@ -8,12 +8,28 @@ enum OwnedState: Equatable {
     case missing
 
     @MainActor static func of(_ track: Catalog.Track, library: LibraryStore, requests: RequestStore) -> OwnedState {
+        if track.id < 0 {   // a Deezer song (Deezer.Track.catalogTrack): no iTunes ids, so by names
+            if let song = library.librarySong(title: track.title, artist: track.artist, duration: track.duration) {
+                return song.isDownloaded ? .downloaded(song) : .inLibrary(song)
+            }
+            let request = requests.requests.first { $0.itunesTrack != nil && CatalogMatch.key($0.title) == CatalogMatch.key(track.title)
+                && CatalogMatch.key($0.subtitle).contains(CatalogMatch.key(track.artist)) }
+            if let request, request.status != .done { return .requested(request.status) }
+            return .missing
+        }
         if let song = library.ownedSong(track) { return song.isDownloaded ? .downloaded(song) : .inLibrary(song) }
         if let request = requests.latest(album: track.albumId, track: track.id) ?? requests.latest(album: track.albumId),
            request.status != .done {
             return .requested(request.status)
         }
         return .missing
+    }
+
+    var song: Song? {
+        switch self {
+        case .downloaded(let song), .inLibrary(let song): return song
+        default: return nil
+        }
     }
 }
 
@@ -191,11 +207,13 @@ struct CatalogTrackRow: View {
     let track: Catalog.Track
     var number: Int? = nil
     var showArtwork = true
+    var popular = false                          // ⚡ left of the number, as on a library album page
+    var onPlay: ((Song) -> Void)? = nil          // an album page plays on through the album; alone, just the song
+    var onAddToPlaylist: ((Song) -> Void)? = nil // with it, a song you have gets its usual menu
 
     @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var player: PlayerController
     @ObservedObject private var requests = RequestStore.shared
-    @ObservedObject private var preview = PreviewPlayer.shared
     @State private var asking = false
 
     var body: some View {
@@ -205,15 +223,21 @@ struct CatalogTrackRow: View {
                 HStack(spacing: 12) {
                     if let number {
                         Text("\(number)").font(.system(size: 15)).foregroundColor(.secondaryText).frame(width: 26)
+                            .overlay(alignment: .leading) {
+                                if popular {
+                                    Image(systemName: "bolt.fill")
+                                        .font(.system(size: 10, weight: .semibold))
+                                        .foregroundColor(.accent)
+                                        .offset(x: -10)
+                                        .accessibilityLabel("Popular")
+                                }
+                            }
                     }
                     if showArtwork {
                         ArtworkView(url: track.artwork, size: 48, corner: 6)
-                            .overlay { previewRing }
-                    } else if preview.currentId == track.id {
-                        previewRing.frame(width: 26, height: 26)
                     }
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(track.title).font(.system(size: 16)).foregroundColor(.fg).lineLimit(1)
+                        Text(track.title).font(.system(size: 16)).foregroundColor(isCurrent(state) ? .accent : .fg).lineLimit(1)
                         Text("\(track.artist) · \(Format.time(Double(track.duration)))")
                             .font(.system(size: 13)).foregroundColor(.secondaryText).lineLimit(1)
                     }
@@ -242,29 +266,27 @@ struct CatalogTrackRow: View {
             Text("Your server gets it into your library.")
         }
         .contextMenu {
+            if let onAddToPlaylist, let song = state.song {
+                SongMenuItems(song: song, onAddToPlaylist: onAddToPlaylist)
+                Divider()
+            }
             if let link = track.link {
                 Link(destination: link) { Label("Open in Apple Music", systemImage: "arrow.up.right.square") }
             }
         }
     }
 
-    @ViewBuilder
-    private var previewRing: some View {
-        if preview.currentId == track.id {
-            ZStack {
-                Circle().fill(Color.black.opacity(0.55))
-                Circle().trim(from: 0, to: preview.progress).stroke(Color.accent, lineWidth: 3).rotationEffect(.degrees(-90))
-                Image(systemName: "stop.fill").font(.system(size: 11)).foregroundColor(.white)
-            }
-            .padding(6)
+    private func tap(_ state: OwnedState) {
+        switch state {
+        case .downloaded(let song), .inLibrary(let song): play(song)
+        default: player.playSample(track)
         }
     }
 
-    private func tap(_ state: OwnedState) {
-        switch state {
-        case .downloaded(let song), .inLibrary(let song): player.play([song])
-        default: preview.toggle(track)
-        }
+    private func play(_ song: Song) { if let onPlay { onPlay(song) } else { player.play([song]) } }
+
+    private func isCurrent(_ state: OwnedState) -> Bool {
+        player.current?.sample?.id == track.id || state.song.map { $0.id == player.current?.id } ?? false
     }
 
     private func badgeTapped(_ state: OwnedState) {
@@ -275,7 +297,7 @@ struct CatalogTrackRow: View {
                 requests.retry(request)
             }
         case .inLibrary(let song): library.download(song.id)  // the TG cloud: keep it on this phone
-        case .downloaded(let song): player.play([song])
+        case .downloaded(let song): play(song)
         default: break
         }
     }
@@ -288,8 +310,10 @@ struct CatalogAlbumView: View {
 
     @EnvironmentObject private var library: LibraryStore
     @ObservedObject private var requests = RequestStore.shared
+    @EnvironmentObject private var player: PlayerController
     @State private var tracks: [Catalog.Track] = []
     @State private var loading = true
+    @State private var playlistTarget: Song?
 
     var body: some View {
         // The chart doesn't give the album's length; its songs do.
@@ -309,7 +333,7 @@ struct CatalogAlbumView: View {
                     .font(.system(size: 13)).foregroundColor(.fg2).padding(.top, 4)
                 let mine = library.ownedAlbum(full).map { library.songs(in: .album($0.id)) } ?? []
                 AlbumActionsBar(album: library.ownedAlbum(full), catalog: full, songs: mine,
-                                onPlay: tracks.first.map { first in { PreviewPlayer.shared.toggle(first) } })
+                                onPlay: tracks.first.map { first in { player.playSample(first) } })
                     .padding(.top, 16)
                 statusNote(status).padding(.top, 10)
                 if let link = album.link {
@@ -318,9 +342,14 @@ struct CatalogAlbumView: View {
             }
             .padding(.horizontal, 20)
             if loading { ProgressView().padding(30) }
+            let owned = tracks.compactMap { library.ownedSong($0) }   // what plays, in the album's order
+            let hot = library.ownedAlbum(full)?.hot ?? []
             LazyVStack(spacing: 0) {
                 ForEach(tracks) { track in
-                    CatalogTrackRow(track: track, number: track.sequence, showArtwork: false)
+                    CatalogTrackRow(track: track, number: track.sequence, showArtwork: false,
+                                    popular: track.sequence.map(hot.contains) ?? false,
+                                    onPlay: { song in player.play(owned, startAt: owned.firstIndex { $0.id == song.id } ?? 0) },
+                                    onAddToPlaylist: { playlistTarget = $0 })
                         .padding(.horizontal, 20)
                         .padding(.vertical, 6)
                 }
@@ -331,6 +360,7 @@ struct CatalogAlbumView: View {
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .dockSpace()
+        .sheet(item: $playlistTarget) { AddToPlaylistSheet(songs: [$0]) }
         .task {
             if let loaded = try? await Catalog.album(album.id) { tracks = loaded.1 }
             loading = false
@@ -428,7 +458,7 @@ struct MatchedAlbumView: View {
     var body: some View {
         Group {
             if let match {
-                CatalogAlbumDestination(album: match)
+                CatalogAlbumView(album: match)
             } else if looking {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -452,19 +482,6 @@ struct MatchedAlbumView: View {
 }
 
 /// Where a catalog album opens: in your library when it's yours, else its catalog page.
-struct CatalogAlbumDestination: View {
-    let album: Catalog.Album
-    @EnvironmentObject private var library: LibraryStore
-
-    var body: some View {
-        if let mine = library.ownedAlbum(album) {
-            CollectionDetailView(collection: .album(mine.id))
-        } else {
-            CatalogAlbumView(album: album)
-        }
-    }
-}
-
 /// A catalog album in a grid or shelf: cover, title, artist and year, and the Add pill under them.
 struct CatalogAlbumCard: View {
     let album: Catalog.Album
@@ -472,7 +489,7 @@ struct CatalogAlbumCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
-            NavigationLink { CatalogAlbumDestination(album: album) } label: {
+            NavigationLink { CatalogAlbumView(album: album) } label: {
                 ArtworkView(url: album.artwork, size: width, corner: 8, small: false)
             }
             .buttonStyle(.plain)
@@ -498,7 +515,7 @@ struct CatalogAlbumRow: View {
     var body: some View {
         let status = CatalogAlbumStatus.of(album, library: library, requests: requests)
         HStack(spacing: 12) {
-            NavigationLink { CatalogAlbumDestination(album: album) } label: {
+            NavigationLink { CatalogAlbumView(album: album) } label: {
                 HStack(spacing: 12) {
                     ArtworkView(url: album.artwork, size: 56, corner: 6)
                     VStack(alignment: .leading, spacing: 2) {
@@ -575,13 +592,8 @@ struct CatalogAlbumLink: View {
     @EnvironmentObject private var library: LibraryStore
 
     var body: some View {
-        NavigationLink {
-            if let mine = library.ownedAlbum(album) {
-                CollectionDetailView(collection: .album(mine.id))
-            } else {
-                CatalogAlbumView(album: album)
-            }
-        } label: {
+        // Always the whole album: what's yours is marked on its songs (TG cloud, downloaded arrow).
+        NavigationLink { CatalogAlbumView(album: album) } label: {
             CatalogAlbumTile(album: album)
         }
         .buttonStyle(.plain)

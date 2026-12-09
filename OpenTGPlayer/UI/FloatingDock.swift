@@ -73,10 +73,13 @@ struct MiniPlayerBar: View {
             HStack(spacing: 10) {
                 ArtworkView(url: song.artworkURL, size: 42, corner: 7)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(song.title)
-                        .font(.system(size: 15, weight: .medium))
-                        .foregroundColor(.fg)
-                        .lineLimit(1)
+                    HStack(spacing: 5) {
+                        Text(song.title)
+                            .font(.system(size: 15, weight: .medium))
+                            .foregroundColor(.fg)
+                            .lineLimit(1)
+                        if song.isSample { SampleTag() }
+                    }
                     Text(player.errorText ?? song.displayArtist)
                         .font(.system(size: 13))
                         .foregroundColor(player.errorText == nil ? .fg2 : .accent)

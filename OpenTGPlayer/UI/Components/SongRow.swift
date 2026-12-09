@@ -91,6 +91,7 @@ struct SongMenuItems: View {
     let song: Song
     var onAddToPlaylist: (Song) -> Void
     var removeFromPlaylist: (() -> Void)? = nil
+    var onLink: ((SongLink) -> Void)? = nil   // the player opens links in its own sheet; lists use SongLinks.shared
 
     @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var player: PlayerController
@@ -98,6 +99,18 @@ struct SongMenuItems: View {
     var body: some View {
         Button { player.playNext(song) } label: { Label("Play Next", systemImage: "text.insert") }
         Button { player.addToQueue(song) } label: { Label("Play Last", systemImage: "text.append") }
+        Divider()
+        Button { go(.album) } label: { Label("Go to Album", systemImage: "square.stack") }
+        Button { go(.artist) } label: { Label("Go to Artist", systemImage: "music.mic") }
+        if !song.isSample { libraryItems }
+    }
+
+    private func go(_ kind: SongLinks.Kind) {
+        SongLinks.go(kind, from: song, open: onLink)
+    }
+
+    @ViewBuilder
+    private var libraryItems: some View {
         Divider()
         Button { library.toggleLike(song.id) } label: {
             Label(song.liked ? "Unlike" : "Like", systemImage: song.liked ? "heart.slash" : "heart")

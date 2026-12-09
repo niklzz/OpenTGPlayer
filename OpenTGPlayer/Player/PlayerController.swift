@@ -84,13 +84,17 @@ final class PlayerController: ObservableObject {
     // MARK: Queue
 
     func play(_ songs: [Song], startAt start: Int = 0) {
-        PreviewPlayer.shared.stop()
         guard songs.indices.contains(start) else { return }
         unshuffled = songs
         queue = songs
         index = start
         shuffle = false
         loadCurrent(autoPlay: true)
+    }
+
+    /// A catalog song that isn't yours: its 30-second preview, alone, like any song. Its own row again pauses or resumes.
+    func playSample(_ track: Catalog.Track) {
+        if current?.sample?.id == track.id { togglePlay() } else { play([Song(sample: track)]) }
     }
 
     func playShuffled(_ songs: [Song]) {
@@ -163,7 +167,6 @@ final class PlayerController: ObservableObject {
     }
 
     func resume() {
-        PreviewPlayer.shared.stop()
         guard current != nil else { return }
         if player.currentItem == nil {
             loadCurrent(autoPlay: true)
@@ -276,6 +279,11 @@ final class PlayerController: ObservableObject {
     }
 
     private func makeItem(for song: Song, token: UUID) async throws -> AVPlayerItem {
+        if let sample = song.sample {
+            guard let url = sample.preview else { throw TDError(code: 404, message: "This song has no preview.") }
+            Log.info("player", "sample \(sample.id)")
+            return AVPlayerItem(url: url)
+        }
         if let url = LibraryStore.shared.localURL(for: song) {
             Log.info("player", "from the phone: \(url.lastPathComponent)")
             return AVPlayerItem(url: url)
@@ -387,7 +395,11 @@ final class PlayerController: ObservableObject {
             MPNowPlayingInfoPropertyElapsedPlaybackTime: clock.time,
             MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1.0 : 0.0
         ]
-        if !song.album.isEmpty { info[MPMediaItemPropertyAlbumTitle] = song.album }
+        if song.isSample {
+            info[MPMediaItemPropertyAlbumTitle] = String(localized: "Sample") + (song.album.isEmpty ? "" : " · \(song.album)")
+        } else if !song.album.isEmpty {
+            info[MPMediaItemPropertyAlbumTitle] = song.album
+        }
         if let artwork { info[MPMediaItemPropertyArtwork] = Self.mediaArtwork(artwork) }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
     }

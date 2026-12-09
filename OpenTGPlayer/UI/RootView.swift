@@ -43,6 +43,7 @@ struct MainView: View {
     @State private var tab: AppTab = .home
     @State private var showPlayer = false
     @ObservedObject private var requests = RequestStore.shared
+    @ObservedObject private var links = SongLinks.shared
     @State private var showCreate = false
     @State private var namingPlaylist = false
     @State private var newPlaylistName = ""
@@ -87,6 +88,7 @@ struct MainView: View {
         .fullScreenCover(isPresented: $showPlayer) {
             NowPlayingView()
         }
+        .sheet(item: $links.target) { SongLinkView(link: $0) }
         .alert("Download failed", isPresented: Binding(
             get: { library.downloadError != nil },
             set: { if !$0 { library.downloadError = nil } })) {

@@ -41,6 +41,7 @@ struct MainView: View {
     @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var player: PlayerController
     @State private var tab: AppTab = .home
+    @State private var stacks = TabStacks()
     @State private var showPlayer = false
     @ObservedObject private var requests = RequestStore.shared
     @ObservedObject private var links = SongLinks.shared
@@ -55,7 +56,8 @@ struct MainView: View {
                 page(.search) { SearchView() }
                 page(.library) { LibraryHomeView(openSearch: { tab = .search }) }
             }
-            FloatingDock(tab: $tab, showPlayer: $showPlayer, onCreate: { showCreate = true })
+            FloatingDock(tab: $tab, showPlayer: $showPlayer, onCreate: { showCreate = true },
+                         onReselect: { stacks.popToRoot($0) })
         }
         .background(Color.bg.ignoresSafeArea())
         .sheet(isPresented: $showCreate) {
@@ -100,11 +102,59 @@ struct MainView: View {
 
     /// Every tab keeps its own navigation history while another tab is showing.
     private func page<Content: View>(_ which: AppTab, @ViewBuilder content: () -> Content) -> some View {
-        NavigationStack { content() }
+        NavigationStack { content().background(NavigationFinder { stacks.found($0, for: which) }) }
             .opacity(tab == which ? 1 : 0)
             .allowsHitTesting(tab == which)
             .accessibilityHidden(tab != which)
     }
+}
+
+/// Each tab's UIKit navigation controller under its NavigationStack: tapping the tab that already shows takes it
+/// back to its first page, as everywhere in iOS. The pages are pushed by plain NavigationLinks, which a path binding
+/// can't pop; UIKit's pop is the one the back swipe and the back button's menu use, so SwiftUI follows it.
+final class TabStacks {
+    private var stacks: [AppTab: () -> UINavigationController?] = [:]
+
+    /// Weak: the stack holds the finder that holds this.
+    func found(_ navigation: UINavigationController, for tab: AppTab) {
+        stacks[tab] = { [weak navigation] in navigation }
+    }
+
+    func popToRoot(_ tab: AppTab) {
+        stacks[tab]?()?.popToRootViewController(animated: true)
+    }
+}
+
+/// Hands over the navigation controller of the stack it sits in, once it is in one.
+struct NavigationFinder: UIViewControllerRepresentable {
+    var found: (UINavigationController) -> Void
+
+    final class Finder: UIViewController {
+        var found: ((UINavigationController) -> Void)?
+
+        override func didMove(toParent parent: UIViewController?) {
+            super.didMove(toParent: parent)
+            report()
+        }
+
+        override func viewWillAppear(_ animated: Bool) {
+            super.viewWillAppear(animated)
+            report()
+        }
+
+        private func report() {
+            if let navigationController { found?(navigationController) }
+        }
+    }
+
+    func makeUIViewController(context: Context) -> Finder {
+        let finder = Finder()
+        finder.found = found
+        finder.view.isUserInteractionEnabled = false
+        return finder
+    }
+
+    func updateUIViewController(_ finder: Finder, context: Context) {}
 }
 
 /// "Create" in the tab bar: a playlist of your songs, or an album from the catalog for your server to fetch.

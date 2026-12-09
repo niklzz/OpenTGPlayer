@@ -149,7 +149,7 @@ final class RequestStore: ObservableObject {
                 await refresh()
                 // While the server uploads, read the library every half minute so the album's progress shows.
                 rounds += 1
-                if rounds % 5 == 0, requests.contains(where: { $0.status == .working }) { LibraryStore.shared.scheduleSync(after: 0) }
+                if rounds % 5 == 0, requests.contains(where: { $0.status == .working }) { LibraryStore.shared.scheduleSync(after: 0, because: "a request is uploading") }
                 try? await Task.sleep(nanoseconds: 6_000_000_000)
             }
             polling = nil
@@ -178,7 +178,7 @@ final class RequestStore: ObservableObject {
             Task {
                 for delay in [30, 90, 180] as [UInt64] {
                     try? await Task.sleep(nanoseconds: delay * 1_000_000_000)
-                    LibraryStore.shared.scheduleSync(after: 0)
+                    LibraryStore.shared.scheduleSync(after: 0, because: "a finished request, \(delay) s on")
                 }
             }
         }

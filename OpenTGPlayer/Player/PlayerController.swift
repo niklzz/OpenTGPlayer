@@ -204,11 +204,21 @@ final class PlayerController: ObservableObject {
         loadCurrent(autoPlay: true)
     }
 
+    /// Seeks not finished yet. Until they are, the player still reports the old position: those ticks would throw
+    /// the scrubber back to where it was before it returns to where it was let go.
+    private var seeksRunning = 0
+
     func seek(to seconds: Double) {
         let target = max(0, min(seconds, duration > 0 ? duration : seconds))
         clock.time = target
+        seeksRunning += 1
+        // The completion comes for every seek, a later seek or a new song ends it with finished = false.
         player.seek(to: CMTime(seconds: target, preferredTimescale: 600)) { [weak self] _ in
-            Task { @MainActor in self?.updateNowPlaying() }
+            Task { @MainActor in
+                guard let self else { return }
+                self.seeksRunning -= 1
+                self.updateNowPlaying()
+            }
         }
     }
 
@@ -354,7 +364,7 @@ final class PlayerController: ObservableObject {
     // MARK: Updates
 
     private func tick(_ seconds: Double) {
-        guard seconds.isFinite else { return }
+        guard seconds.isFinite, seeksRunning == 0 else { return }
         clock.time = seconds
         if let itemDuration = player.currentItem?.duration.seconds, itemDuration.isFinite, itemDuration > 0,
            abs(itemDuration - duration) > 0.5 {

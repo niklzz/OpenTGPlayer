@@ -61,8 +61,8 @@ enum Log {
         }
     }
 
-    /// Once at launch: what is running where, an ObjC exception's reason before it kills the app,
-    /// and a watch on the main thread.
+    /// Once at launch, on the main thread: what is running where, an ObjC exception's reason before it kills the app,
+    /// a watch on the main thread and on what the app costs the phone.
     static func start() {
         let bundle = Bundle.main.infoDictionary ?? [:]
         let version = "\(bundle["CFBundleShortVersionString"] ?? "?") (\(bundle["CFBundleVersion"] ?? "?"))"
@@ -72,6 +72,7 @@ enum Log {
             Log.error("crash", "\(exception.name.rawValue): \(exception.reason ?? "")\n\(exception.callStackSymbols.joined(separator: "\n"))")
         }
         watchMainThread()
+        watchResources()
     }
 
     // MARK: Main thread watch
@@ -104,5 +105,94 @@ enum Log {
         thread.name = "main-thread-watch"
         thread.qualityOfService = .utility
         thread.start()
+    }
+
+    // MARK: What the app costs the phone
+
+    private static var mainThread: thread_act_t = 0
+    private static var lastSample = (date: Date(), cpu: 0.0, main: 0.0)
+
+    /// A `power:` line once a minute while the process runs: CPU used since the line before (100% = one core busy
+    /// the whole time; the phone has six), how much of it the main thread (the UI), memory, the phone's heat level
+    /// and battery. And a line at once when the heat level or charging changes. iOS gives apps no temperature in
+    /// degrees, only the heat level: nominal, fair (warm), serious (hot, iOS slows the chip), critical.
+    private static func watchResources() {
+        mainThread = mach_thread_self()
+        UIDevice.current.isBatteryMonitoringEnabled = true
+        let used = cpuSeconds()
+        lastSample = (Date(), used.total, used.main)
+        info("power", "heat \(heat), \(battery)")
+        NotificationCenter.default.addObserver(forName: ProcessInfo.thermalStateDidChangeNotification, object: nil, queue: .main) { _ in
+            let hot = ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue
+            hot ? warn("power", "heat \(heat)") : info("power", "heat \(heat)")
+        }
+        NotificationCenter.default.addObserver(forName: UIDevice.batteryStateDidChangeNotification, object: nil, queue: .main) { _ in
+            info("power", battery)
+        }
+        let timer = Timer(timeInterval: 60, repeats: true) { _ in sampleResources() }
+        RunLoop.main.add(timer, forMode: .common)   // .common: it also fires while a list is being scrolled
+    }
+
+    private static func sampleResources() {
+        let now = Date(), used = cpuSeconds()
+        let seconds = now.timeIntervalSince(lastSample.date)
+        guard seconds > 0 else { return }
+        let cpu = Int(((used.total - lastSample.cpu) / seconds * 100).rounded())
+        let main = Int(((used.main - lastSample.main) / seconds * 100).rounded())
+        lastSample = (now, used.total, used.main)
+        info("power", "cpu \(cpu)% (main \(main)%) over \(Int(seconds)) s, \(memoryMB) MB, heat \(heat), \(battery)")
+    }
+
+    /// CPU time the whole process and its main thread have used since launch, in seconds.
+    private static func cpuSeconds() -> (total: Double, main: Double) {
+        var usage = rusage()
+        getrusage(RUSAGE_SELF, &usage)
+        func interval(_ t: timeval) -> Double { Double(t.tv_sec) + Double(t.tv_usec) / 1_000_000 }
+        func time(_ t: time_value_t) -> Double { Double(t.seconds) + Double(t.microseconds) / 1_000_000 }
+        var thread = thread_basic_info()
+        var count = mach_msg_type_number_t(MemoryLayout<thread_basic_info>.size / MemoryLayout<integer_t>.size)
+        let read = withUnsafeMutablePointer(to: &thread) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                thread_info(mainThread, thread_flavor_t(THREAD_BASIC_INFO), $0, &count)
+            }
+        }
+        let main = read == KERN_SUCCESS ? time(thread.user_time) + time(thread.system_time) : 0
+        return (interval(usage.ru_utime) + interval(usage.ru_stime), main)
+    }
+
+    /// What iOS counts against the app (and kills it for), as Xcode's memory gauge shows it.
+    private static var memoryMB: UInt64 {
+        var vm = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+        let read = withUnsafeMutablePointer(to: &vm) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+            }
+        }
+        return read == KERN_SUCCESS ? vm.phys_footprint / 1_048_576 : 0
+    }
+
+    private static var heat: String {
+        switch ProcessInfo.processInfo.thermalState {
+        case .nominal: return "nominal"
+        case .fair: return "fair"
+        case .serious: return "serious"
+        case .critical: return "critical"
+        @unknown default: return "unknown"
+        }
+    }
+
+    /// Main thread only (UIDevice).
+    private static var battery: String {
+        let device = UIDevice.current
+        let level = device.batteryLevel < 0 ? "?" : "\(Int((device.batteryLevel * 100).rounded()))%"
+        let state: String
+        switch device.batteryState {
+        case .charging: state = "charging"
+        case .full: state = "full, on power"
+        case .unplugged: state = "on battery"
+        default: state = "unknown"
+        }
+        return "battery \(level) \(state)"
     }
 }

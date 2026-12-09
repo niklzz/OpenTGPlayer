@@ -5,6 +5,8 @@ struct FloatingDock: View {
     @Binding var tab: AppTab
     @Binding var showPlayer: Bool
     var onCreate: () -> Void
+    /// The tab that already shows was tapped again.
+    var onReselect: (AppTab) -> Void
     @EnvironmentObject private var player: PlayerController
     @ObservedObject private var toasts = ToastCenter.shared
     @State private var requestsOpen = false
@@ -46,7 +48,9 @@ struct FloatingDock: View {
         .animation(.spring(response: 0.3, dampingFraction: 0.85), value: requestsOpen)
     }
 
-    private func select(_ which: AppTab) { tab = which }
+    private func select(_ which: AppTab) {
+        if tab == which { onReselect(which) } else { tab = which }
+    }
 
     private func item(_ label: LocalizedStringKey, _ icon: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {

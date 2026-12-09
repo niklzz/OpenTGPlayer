@@ -268,10 +268,6 @@ struct CatalogTrackRow: View {
         .contextMenu {
             if let onAddToPlaylist, let song = state.song {
                 SongMenuItems(song: song, onAddToPlaylist: onAddToPlaylist)
-                Divider()
-            }
-            if let link = track.link {
-                Link(destination: link) { Label("Open in Apple Music", systemImage: "arrow.up.right.square") }
             }
         }
     }
@@ -336,9 +332,6 @@ struct CatalogAlbumView: View {
                                 onPlay: tracks.first.map { first in { player.playSample(first) } })
                     .padding(.top, 16)
                 statusNote(status).padding(.top, 10)
-                if let link = album.link {
-                    Link("Open in Apple Music", destination: link).font(.system(size: 13)).padding(.top, 10)
-                }
             }
             .padding(.horizontal, 20)
             if loading { ProgressView().padding(30) }

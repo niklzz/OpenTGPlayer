@@ -412,12 +412,24 @@ final class LibraryStore: ObservableObject {
 
     /// Something new arrived in the storage: sync a few seconds later, once for the whole batch
     /// (an album lands as groups of ten), and again after the current sync if one is running.
-    func scheduleSync(after seconds: Double = 5) {
+    func scheduleSync(after seconds: Double = 5, because reason: String) {
         pendingSync?.cancel()
         pendingSync = Task {
             try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
             guard !Task.isCancelled else { return }
+            Log.info("sync", "wanted: \(reason)\(isSyncing ? ", after the current one" : "")")
             if isSyncing { resyncAfter = true } else { syncAll() }
+        }
+    }
+
+    /// Each topic's info as TDLib last sent it. TDLib sends a topic's info whenever it loads the topic into memory
+    /// (the first read of the forum after launch sends all of them), not only when it changes: only a change syncs.
+    private var topicInfos: [Int64: NSDictionary] = [:]
+
+    func topicInfoArrived(_ info: NSDictionary) {
+        let id = (info["forum_topic_id"] as? NSNumber)?.int64Value ?? 0
+        if let seen = topicInfos.updateValue(info, forKey: id), seen != info {
+            scheduleSync(because: "topic \(id) changed")
         }
     }
 
@@ -456,7 +468,7 @@ final class LibraryStore: ObservableObject {
             isSyncing = false
             if resyncAfter {
                 resyncAfter = false
-                scheduleSync(after: 1)
+                scheduleSync(after: 1, because: "something arrived during the sync")
             }
             if added != nil { storage?.lastSync = Date().timeIntervalSince1970 }
             reloadLibrary()

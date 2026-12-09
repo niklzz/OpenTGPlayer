@@ -100,10 +100,11 @@ final class TelegramService: ObservableObject {
                 let chat = message.int64("chat_id")
                 let music = ["messageAudio", "messageDocument"].contains(content.tdType)
                     || TGApi.caption(of: message).contains(ForumFormat.cardTag)
-                if music { Task { @MainActor in if LibraryStore.shared.storageChatId == chat { LibraryStore.shared.scheduleSync() } } }
+                if music { Task { @MainActor in if LibraryStore.shared.storageChatId == chat { LibraryStore.shared.scheduleSync(because: "new music") } } }
             case "updateForumTopicInfo":
-                let chat = update.object("info")?.int64("chat_id") ?? 0
-                Task { @MainActor in if LibraryStore.shared.storageChatId == chat { LibraryStore.shared.scheduleSync() } }
+                guard let info = update.object("info") else { break }
+                let chat = info.int64("chat_id"), copy = info as NSDictionary
+                Task { @MainActor in if LibraryStore.shared.storageChatId == chat { LibraryStore.shared.topicInfoArrived(copy) } }
             case "updateMessageSendSucceeded":
                 let old = update.int64("old_message_id"), new = update.object("message")?.int64("id") ?? 0
                 Task { @MainActor in RequestStore.shared.sendSucceeded(old: old, new: new) }

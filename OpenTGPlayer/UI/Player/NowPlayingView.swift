@@ -294,15 +294,68 @@ struct PlaybackProgress: View {
     }
 }
 
-/// The system volume slider.
-struct VolumeSlider: UIViewRepresentable {
-    func makeUIView(context: Context) -> MPVolumeView {
-        let view = MPVolumeView(frame: .zero)
-        view.tintColor = .white
-        return view
+/// The system volume. Drawn by SwiftUI's Slider: MPVolumeView's own slider drew its knob ~14 pt right of its track
+/// (short of the start at 0%, past the end at 100%). The MPVolumeView stays, all but invisible: its slider is how an
+/// app sets the system volume, and while it is on screen iOS doesn't cover the player with its volume HUD.
+struct VolumeSlider: View {
+    @StateObject private var volume = SystemVolume()
+
+    var body: some View {
+        Slider(value: Binding(get: { volume.level }, set: { volume.set($0) }), in: 0...1,
+               onEditingChanged: { volume.dragging = $0 })
+            .tint(.white)
+            .background(HiddenVolumeView(volume: volume))
+    }
+}
+
+/// The phone's volume: follows the buttons, and sets it through the hidden MPVolumeView's slider.
+final class SystemVolume: ObservableObject {
+    @Published var level = Double(AVAudioSession.sharedInstance().outputVolume)
+    /// While the knob is held the buttons' reports, a step behind the finger, would pull it back.
+    var dragging = false
+    weak var view: MPVolumeView?
+    private var observation: NSKeyValueObservation?
+
+    init() {
+        observation = AVAudioSession.sharedInstance().observe(\.outputVolume) { [weak self] session, _ in
+            let level = Double(session.outputVolume)
+            DispatchQueue.main.async {
+                guard let self, !self.dragging else { return }
+                self.level = level
+            }
+        }
     }
 
-    func updateUIView(_ uiView: MPVolumeView, context: Context) {}
+    func set(_ value: Double) {
+        level = value
+        view?.subviews.compactMap { $0 as? UISlider }.first?.value = Float(value)
+    }
+}
+
+private struct HiddenVolumeView: UIViewRepresentable {
+    let volume: SystemVolume
+
+    final class Container: UIView {
+        let view = MPVolumeView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            view.alpha = 0.01   // hidden or alpha 0 counts as off screen: iOS would show its HUD again
+            view.isUserInteractionEnabled = false
+            addSubview(view)
+        }
+
+        required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+    }
+
+    func makeUIView(context: Context) -> Container {
+        let container = Container()
+        volume.view = container.view
+        container.isUserInteractionEnabled = false
+        return container
+    }
+
+    func updateUIView(_ container: Container, context: Context) {}
 }
 
 /// AirPlay and Bluetooth output picker.

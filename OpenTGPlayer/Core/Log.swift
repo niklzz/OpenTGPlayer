@@ -61,6 +61,15 @@ enum Log {
         }
     }
 
+    /// Copies of the logs as they are now (ours after every line written so far, TDLib's), for a bug report.
+    static func copy(to folder: URL) {
+        queue.sync {
+            for name in ["app.log", "app.1.log", "tdlib.log", "tdlib.log.old"] {
+                try? FileManager.default.copyItem(at: Self.folder.appendingPathComponent(name), to: folder.appendingPathComponent(name))
+            }
+        }
+    }
+
     /// Once at launch, on the main thread: what is running where, an ObjC exception's reason before it kills the app,
     /// a watch on the main thread and on what the app costs the phone.
     static func start() {

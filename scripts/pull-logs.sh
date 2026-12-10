@@ -14,6 +14,10 @@ for name in app.log app.1.log tdlib.log tdlib.log.old; do
     --source "Library/Logs/$name" --destination "$OUT/$name" >/dev/null 2>&1 && echo "got $name"
 done
 
+# Bugs marked by shaking the phone (Core/BugReport.swift): screen.jpg, state.txt, note.txt and the logs at that moment.
+xcrun devicectl device copy from --device "$DEVICE" --domain-type appDataContainer --domain-identifier "$APP" \
+  --source "Library/Logs/bugs" --destination "$OUT/bugs" >/dev/null 2>&1 && echo "got $(ls "$OUT/bugs" | wc -l | tr -d ' ') bugs"
+
 # Crash reports of every app; only ours are kept.
 ALL="$OUT/.all-crashes"
 if xcrun devicectl device copy from --device "$DEVICE" --domain-type systemCrashLogs --source . --destination "$ALL" >/dev/null 2>&1; then

@@ -2844,6 +2844,56 @@
           }
         }
       }
+    },
+    "Bug #%lld": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Баг #%lld"
+          }
+        }
+      }
+    },
+    "Screenshot and logs are saved. What went wrong?": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Скриншот и логи сохранены. Что не так?"
+          }
+        }
+      }
+    },
+    "Short description": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Короткое описание"
+          }
+        }
+      }
+    },
+    "Bug #%lld saved": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Баг #%lld сохранён"
+          }
+        }
+      }
+    },
+    "Screenshot, logs and note are on the phone": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Скриншот, логи и заметка — на телефоне"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

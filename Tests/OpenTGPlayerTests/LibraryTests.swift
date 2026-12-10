@@ -118,3 +118,27 @@ final class FormatTests: XCTestCase {
         XCTAssertEqual(ArtworkService.clean("track.mp3"), "track")
     }
 }
+
+/// A shake's bug report: what it keeps, the note, and Cancel dropping it.
+@MainActor
+final class BugReportTests: XCTestCase {
+    func testCaptureKeepsStateAndLogsThenNoteOrDiscard() throws {
+        Log.info("test", "a line before the bug")
+        let (number, report) = BugReport.capture()
+        let files = try FileManager.default.contentsOfDirectory(atPath: report.path)
+        XCTAssertTrue(files.contains("state.txt"), "\(files)")
+        XCTAssertTrue(files.contains("app.log"), "\(files)")
+        let log = try String(contentsOf: report.appendingPathComponent("app.log"), encoding: .utf8)
+        XCTAssertTrue(log.contains("bug: #\(number) marked"), "the mark is in the copy")
+        XCTAssertTrue(report.lastPathComponent.hasPrefix(String(format: "%03d-", number)))
+
+        BugReport.note("  плеер не переключил трек \n", number: number, in: report)
+        XCTAssertEqual(try String(contentsOf: report.appendingPathComponent("note.txt"), encoding: .utf8), "плеер не переключил трек")
+
+        let (next, second) = BugReport.capture()
+        XCTAssertEqual(next, number + 1)
+        BugReport.discard(next, second)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: second.path))
+        try FileManager.default.removeItem(at: report)
+    }
+}

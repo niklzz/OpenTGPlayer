@@ -111,6 +111,7 @@ final class LibraryStore: ObservableObject {
         """)
         // Our tracks' ids on the services, from the helper's links.json: ("itunes", "528437514") -> "k3f9x2a".
         db.exec("CREATE TABLE IF NOT EXISTS track_links(service TEXT, sid TEXT, uid TEXT, PRIMARY KEY(service, sid))")
+        db.exec("CREATE TABLE IF NOT EXISTS track_covers(uid TEXT PRIMARY KEY, url TEXT)")   // links.json "c"
         // Full listens on this device (no samples, no quick skips): ids and times only, apart for each storage.
         db.exec("""
         CREATE TABLE IF NOT EXISTS listens(chat_id INTEGER, song_id TEXT, collection TEXT, at REAL);
@@ -917,6 +918,10 @@ final class LibraryStore: ObservableObject {
             for link in links {
                 db.run("INSERT OR REPLACE INTO track_links(service, sid, uid) VALUES(?, ?, ?)", [link.service, link.sid, link.uid])
             }
+            db.run("DELETE FROM track_covers")
+            for (uid, url) in ForumFormat.covers(data) {
+                db.run("INSERT OR REPLACE INTO track_covers(uid, url) VALUES(?, ?)", [uid, url])
+            }
         }
         var ids: [Int64] = []
         db.query("SELECT message_id FROM songs WHERE chat_id = ?", [chat.id]) { row in ids.append(row.int64(0)) }
@@ -1391,8 +1396,9 @@ struct LibraryIndex {
         db.query("""
         SELECT s.id, s.chat_id, s.message_id, s.title, s.artist, COALESCE(a.title, s.album), s.duration, s.file_name, s.mime,
                s.size, s.date, s.added_at, s.artwork_url, s.artwork_checked, s.liked, s.liked_at, s.local_file,
-               s.topic_id, s.album_key, s.track_no, a.cover_file, s.track_uid, s.thumb_remote
+               s.topic_id, s.album_key, s.track_no, a.cover_file, s.track_uid, s.thumb_remote, tc.url
         FROM songs s LEFT JOIN albums a ON a.chat_id = s.chat_id AND a.key = s.album_key
+        LEFT JOIN track_covers tc ON tc.uid = s.track_uid
         ORDER BY s.added_at DESC, s.message_id DESC
         """) { row in
             let topic = row.int64(17), albumKey = row.string(18)
@@ -1403,9 +1409,9 @@ struct LibraryIndex {
                 title: row.string(3) ?? "", artist: row.string(4) ?? "", album: row.string(5) ?? "",
                 duration: row.int(6), fileName: row.string(7) ?? "", mime: row.string(8) ?? "",
                 size: row.int64(9), date: row.int(10), addedAt: row.double(11),
-                // The album card's cover, else the cover inside the audio itself (Telegram's thumbnail of it).
-                // Never a lookup by the song's name: that finds another edition.
-                artworkURL: cover ?? row.string(22).map { ImageCache.telegramThumb + $0 },
+                // The album card's cover, else the big cover the helper found for this very recording (links.json),
+                // else Telegram's thumbnail of the audio (320 px). Never a lookup by the song's name: another edition.
+                artworkURL: cover ?? row.string(23) ?? row.string(22).map { ImageCache.telegramThumb + $0 },
                 liked: row.bool(14), likedAt: row.double(15), localFile: row.string(16),
                 topicId: topic, albumKey: albumKey, trackNo: row.int(19), trackUid: row.string(21)))
         }

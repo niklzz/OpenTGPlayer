@@ -7,6 +7,7 @@ enum ArtworkService {
     static func small(_ url: String) -> String {
         if url.contains("600x600bb") { return url.replacingOccurrences(of: "600x600bb", with: "200x200bb") }
         if url.contains("/1000x1000-") { return url.replacingOccurrences(of: "/1000x1000-", with: "/250x250-") }
+        if url.hasSuffix("/1000x1000") { return String(url.dropLast(9)) + "200x200" }   // Yandex's covers
         return url
     }
 

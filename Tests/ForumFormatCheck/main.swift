@@ -63,8 +63,10 @@ check(links[601] == "tm_p81zqa", "unknown id falls back to position: \(String(de
 // Our track ids and the helper's links.json (helper/app/items.py snapshot).
 check(ForumFormat.trackUid(in: "#tm_abc123 #tr_k3f9x2a") == "k3f9x2a" && ForumFormat.trackUid(in: "#tm_abc123") == nil, "track uid")
 check(ForumFormat.albumId(in: "#tm_abc123 #tr_k3f9x2a") == "abc123", "album id next to a track uid")
-let snapshot = ForumFormat.links(Data(#"{"v":1,"tracks":[{"id":"k3f9x2a","itunes":["528437514"],"yandex":["1710"],"m":[4500]},{"id":"zzzzzzz","m":[1]}]}"#.utf8))
+let linksJSON = Data(#"{"v":1,"tracks":[{"id":"k3f9x2a","itunes":["528437514"],"yandex":["1710"],"m":[4500],"c":"https://avatars.yandex.net/get-music-content/1/x/1000x1000"},{"id":"zzzzzzz","m":[1]}]}"#.utf8)
+let snapshot = ForumFormat.links(linksJSON)
 check(snapshot?.count == 2 && snapshot?.contains { $0 == ("itunes", "528437514", "k3f9x2a") } == true, "links.json \(String(describing: snapshot))")
+check(ForumFormat.covers(linksJSON) == ["k3f9x2a": "https://avatars.yandex.net/get-music-content/1/x/1000x1000"], "links.json covers")
 // The helper's liked.json (helper/app/__main__.py publish_liked).
 let liked = ForumFormat.liked(Data(#"{"v":1,"at":1797026621,"liked":["k3f9x2a","zzzzzzz"]}"#.utf8))
 check(liked?.at == 1797026621 && liked?.uids == ["k3f9x2a", "zzzzzzz"], "liked.json \(String(describing: liked))")

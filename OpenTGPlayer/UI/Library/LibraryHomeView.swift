@@ -34,10 +34,12 @@ private struct LibraryEntry: Identifiable {
     var catalog: Catalog.Album? = nil   // an album liked from the catalog, not in the storage
 }
 
-/// The Library tab: one list of everything kept, built-in playlists too, with filters along the
-/// top, a sort line, and a switch between a list and a grid. Pinned items come first.
+/// The Library tab: one list of everything kept, built-in playlists too, a find field, filters along the top
+/// (Downloaded first: it narrows everything to the phone, and what opens from it), a sort line, and a switch
+/// between a list and a grid. Pinned items come first.
 struct LibraryHomeView: View {
     var openSearch: () -> Void
+    var newPlaylist: () -> Void = {}
 
     @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var player: PlayerController
@@ -49,12 +51,11 @@ struct LibraryHomeView: View {
     @AppStorage("libraryGrid") private var grid = false
     @AppStorage("libraryPins") private var pinsRaw = ""
     @AppStorage("libraryOffline") private var offline = false
-    @State private var creating = false
-    @State private var newName = ""
+    @State private var find = ""
     @State private var renaming: Playlist?
     @State private var renameText = ""
     @State private var deleting: Playlist?
-    @State private var removingAlbum: Album?
+    @State private var albumConfirmation: AlbumConfirmation?
     @State private var showSettings = false
     @State private var importingPlaylist = false
     @State private var exportingPlaylist = false
@@ -71,14 +72,26 @@ struct LibraryHomeView: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
                 header
+                findField
                 Section {
                     sortLine
                     if shown.isEmpty {
-                        Text(emptyText)
-                            .font(.system(size: 15))
-                            .foregroundColor(Color.fg2)
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 18)
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(emptyText)
+                                .appFont(15)
+                                .foregroundColor(Color.fg2)
+                            if !find.isEmpty || offline || filter != nil {
+                                Button("Reset Filters") {
+                                    find = ""
+                                    offline = false
+                                    filterRaw = ""
+                                }
+                                .appFont(15, .semibold)
+                                .foregroundColor(.accent)
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 18)
                     }
                     if grid {
                         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 3), spacing: 18) {
@@ -92,21 +105,18 @@ struct LibraryHomeView: View {
                         ForEach(shown) { entry in
                             entryLink(entry) { row(entry) }
                         }
-                        if filter == nil || filter == .playlists {
-                            Button {
-                                newName = ""
-                                creating = true
-                            } label: {
+                        if (filter == nil || filter == .playlists) && find.isEmpty {
+                            Button(action: newPlaylist) {
                                 HStack(spacing: 12) {
                                     Image(systemName: "plus")
                                         .font(.system(size: 22, weight: .medium))
                                         .foregroundColor(.fg2)
                                         .frame(width: 60, height: 60)
                                         .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.fill))
-                                    Text("New Playlist").font(.system(size: 16, weight: .medium)).foregroundColor(.fg)
+                                    Text("New Playlist").appFont(16, .medium).foregroundColor(.fg)
                                     Spacer()
                                 }
-                                .frame(height: 72)
+                                .frame(minHeight: 72)
                                 .padding(.horizontal, 16)
                                 .contentShape(Rectangle())
                             }
@@ -138,11 +148,6 @@ struct LibraryHomeView: View {
         } message: {
             Text(playlistTransferMessage ?? "")
         }
-        .alert("New Playlist", isPresented: $creating) {
-            TextField("Name", text: $newName)
-            Button("Cancel", role: .cancel) {}
-            Button("Create") { library.createPlaylist(newName) }
-        }
         .alert("Rename Playlist", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
             TextField("Name", text: $renameText)
             Button("Cancel", role: .cancel) {}
@@ -162,21 +167,14 @@ struct LibraryHomeView: View {
         } message: {
             Text("The songs stay in your library.")
         }
-        .confirmationDialog("Remove “\(removingAlbum?.title ?? "")”?",
-                            isPresented: Binding(get: { removingAlbum != nil }, set: { if !$0 { removingAlbum = nil } }),
-                            titleVisibility: .visible, presenting: removingAlbum) { album in
-            Button("Hide on This iPhone") { library.hide(album) }
-            Button("Delete from Telegram for Good", role: .destructive) { Task { _ = await library.deleteFromTelegram(album) } }
-        } message: { _ in
-            Text("Hidden albums stay in Telegram: Account → Hidden brings them back. Deleting removes the card and songs from the storage on every device. Songs downloaded to this iPhone are removed either way.")
-        }
+        .albumConfirmationSheet($albumConfirmation)
     }
 
     // MARK: Entries
 
     private func entries() -> [LibraryEntry] {
         let all = library.songs
-        let liked = all.filter { $0.liked }.sorted { $0.likedAt > $1.likedAt }
+        let liked = library.songs(in: .liked)   // one row per recording, as the page lists them
         let downloaded = all.filter { $0.isDownloaded }
         var list: [LibraryEntry] = [
             LibraryEntry(id: "smart:liked", title: String(localized: "Liked Songs"),
@@ -220,7 +218,7 @@ struct LibraryHomeView: View {
             list.append(LibraryEntry(id: "liked:\(album.id)", title: album.shortTitle,
                                      subtitle: String(localized: "Album") + " · " + album.artist, kind: .album, icon: "square.stack",
                                      tint: nil, covers: album.artwork.map { [$0] } ?? [], creator: album.artist, addedAt: 0,
-                                     collection: .all, playlistId: nil, catalog: album))
+                                     collection: .all, playlistId: nil, catalog: album))   // .all is never read: see songs(of:)
         }
         for playlist in library.playlists.sorted(by: { $0.createdAt > $1.createdAt }) {
             let songs = playlist.songIds.compactMap { library.song($0) }
@@ -243,8 +241,16 @@ struct LibraryHomeView: View {
         return picked
     }
 
+    /// An entry's songs. A catalog album liked but not in the storage has none — never the whole library.
+    private func songs(of entry: LibraryEntry) -> [Song] {
+        entry.catalog == nil ? library.songs(in: entry.collection) : []
+    }
+
     private func shownEntries() -> [LibraryEntry] {
+        let term = find.trimmingCharacters(in: .whitespaces)
         let picked = entries().filter { entry in
+            guard term.isEmpty || entry.title.localizedCaseInsensitiveContains(term)
+                    || entry.creator.localizedCaseInsensitiveContains(term) else { return false }
             switch filter {
             case nil: return true
             case .playlists: return entry.kind == .playlist
@@ -266,7 +272,7 @@ struct LibraryHomeView: View {
             }
         }
         let kept = offline ? sorted.filter { entry in
-            entry.addedAt == .greatestFiniteMagnitude || library.songs(in: entry.collection).contains(where: \.isDownloaded)
+            entry.addedAt == .greatestFiniteMagnitude || songs(of: entry).contains(where: \.isDownloaded)
         } : sorted
         let smart = kept.filter { $0.addedAt == .greatestFiniteMagnitude }
         let rest = kept.filter { $0.addedAt != .greatestFiniteMagnitude }
@@ -276,6 +282,8 @@ struct LibraryHomeView: View {
     }
 
     private var emptyText: String {
+        let term = find.trimmingCharacters(in: .whitespaces)
+        if !term.isEmpty { return String(localized: "Nothing in your library matches “\(term)”.") }
         switch filter {
         case .artists: return String(localized: "Artists appear here: a topic each in your storage.")
         case .albums: return String(localized: "Albums appear here: your server adds them to your storage.")
@@ -300,18 +308,15 @@ struct LibraryHomeView: View {
             Button { showSettings = true } label: { AccountBadge() }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Account")
-            Text("Library").font(.system(size: 24, weight: .bold)).foregroundColor(.fg)
+            Text("Library").appFont(24, .bold).foregroundColor(.fg).lineLimit(1).minimumScaleFactor(0.5)   // shrinks, never breaks a word
             Spacer()
             Menu {
-                Button {
-                    newName = ""
-                    creating = true
-                } label: { Label("New Playlist", systemImage: "plus") }
+                Button(action: newPlaylist) { Label("New Playlist", systemImage: "plus") }
                 Button { importingPlaylist = true } label: {
                     Label("Import Playlist File", systemImage: "square.and.arrow.down")
                 }
             } label: {
-                Image(systemName: "plus").font(.system(size: 22, weight: .regular)).foregroundColor(.fg).frame(width: 36, height: 36)
+                Image(systemName: "plus").font(.system(size: 22, weight: .regular)).foregroundColor(.fg).frame(width: 36, height: 36).tapTarget()
             }
             .accessibilityLabel("Playlist Actions")
         }
@@ -319,14 +324,40 @@ struct LibraryHomeView: View {
         .padding(.top, 8)
     }
 
-    /// Chips: a picked kind shows alone with an ✕ to clear it; "Downloaded" narrows everything to the phone.
+    /// Finds by name (and artist) among everything listed; works without a connection.
+    private var findField: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass").font(.system(size: 15, weight: .semibold))
+            TextField("Find in Library", text: $find)
+                .appFont(16)
+                .foregroundColor(.fg)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .submitLabel(.search)
+                .accessibilityIdentifier("libraryFind")
+            if !find.isEmpty {
+                Button { find = "" } label: { Image(systemName: "xmark.circle.fill").foregroundColor(.fg3) }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Clear")
+            }
+        }
+        .foregroundColor(.fg2)
+        .padding(.horizontal, 10)
+        .frame(height: 36)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.fill))
+        .padding(.horizontal, 16)
+        .padding(.top, 12)
+    }
+
+    /// Chips: "Downloaded" first, narrowing everything to the phone; a picked kind shows alone with an ✕ to clear it.
     private var filterRow: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
+                chip("Downloaded", on: offline) { offline.toggle() }
                 if filter != nil {
                     Button { filterRaw = "" } label: {
                         Image(systemName: "xmark").font(.system(size: 11, weight: .bold)).foregroundColor(.fg)
-                            .frame(width: 32, height: 32).background(Circle().fill(Color.fill))
+                            .frame(width: 32, height: 32).background(Circle().fill(Color.fill)).tapTarget()
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Show Everything")
@@ -336,7 +367,6 @@ struct LibraryHomeView: View {
                         filterRaw = filter == option ? "" : option.rawValue
                     }
                 }
-                chip("Downloaded", on: offline) { offline.toggle() }
             }
             .padding(.horizontal, 16)
             .padding(.top, 14)
@@ -348,13 +378,15 @@ struct LibraryHomeView: View {
     private func chip(_ label: LocalizedStringKey, on: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(label)
-                .font(.system(size: 14, weight: .medium))
+                .appFont(14, .medium)
                 .foregroundColor(on ? .accentInk : .fg)
                 .padding(.horizontal, 14)
-                .frame(height: 32)
+                .frame(minHeight: 32)
                 .background(Capsule().fill(on ? Color.accent : Color.fill))
+                .tapTarget()
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 
     private var sortLine: some View {
@@ -368,7 +400,7 @@ struct LibraryHomeView: View {
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "arrow.up.arrow.down").font(.system(size: 13, weight: .semibold))
-                    Text(LocalizedStringKey(order.rawValue)).font(.system(size: 13, weight: .semibold))
+                    Text(LocalizedStringKey(order.rawValue)).appFont(13, .semibold)
                 }
                 .foregroundColor(.fg)
                 .padding(.vertical, 8)
@@ -379,6 +411,7 @@ struct LibraryHomeView: View {
                     .font(.system(size: 17, weight: .medium))
                     .foregroundColor(.fg2)
                     .frame(width: 32, height: 32)
+                    .tapTarget()
             }
             .buttonStyle(.plain)
             .accessibilityLabel(grid ? "Show as List" : "Show as Grid")
@@ -392,13 +425,18 @@ struct LibraryHomeView: View {
 
     private func entryLink<Content: View>(_ entry: LibraryEntry, @ViewBuilder label: () -> Content) -> some View {
         NavigationLink {
+            // Opened from Downloaded, a page starts narrowed to the phone (an album keeps its rows, plays the subset).
             if let catalog = entry.catalog {
                 CatalogAlbumView(album: catalog)
             } else {
                 switch entry.collection {
                 case .all: SongsListView()
                 case .artist(let id): ArtistView(topicId: id)
-                default: CollectionDetailView(collection: entry.collection)
+                case .album:
+                    if let card = entry.album { AlbumRouteView(album: card, offline: offline) }
+                    else { CollectionDetailView(collection: entry.collection, offline: offline) }
+                case .downloaded: CollectionDetailView(collection: entry.collection)
+                default: CollectionDetailView(collection: entry.collection, offline: offline)
                 }
             }
         } label: {
@@ -406,6 +444,7 @@ struct LibraryHomeView: View {
         }
         .buttonStyle(.plain)
         .contextMenu { menu(entry) }
+        .accessibilityIdentifier("entry-\(entry.id)")
     }
 
     private func row(_ entry: LibraryEntry) -> some View {
@@ -413,14 +452,14 @@ struct LibraryHomeView: View {
             EntryCover(entry: entry, size: 60)
             VStack(alignment: .leading, spacing: 3) {
                 Text(entry.title)
-                    .font(.system(size: 16, weight: .medium))
+                    .appFont(16, .medium)
                     .foregroundColor(.fg)
                     .lineLimit(1)
                 subtitle(entry, size: 13)
             }
             Spacer(minLength: 0)
         }
-        .frame(height: 72)
+        .frame(minHeight: 72)
         .padding(.horizontal, 16)
         .contentShape(Rectangle())
     }
@@ -430,7 +469,7 @@ struct LibraryHomeView: View {
             EntryCover(entry: entry, size: nil)
             VStack(alignment: entry.kind == .artist ? .center : .leading, spacing: 1) {
                 Text(entry.title)
-                    .font(.system(size: 13, weight: .semibold))
+                    .appFont(13, .semibold)
                     .foregroundColor(.fg)
                     .lineLimit(1)
                 subtitle(entry, size: 12)
@@ -450,7 +489,7 @@ struct LibraryHomeView: View {
             }
             // Albums carry their badge on the cover; playlists say here that some of their songs are on the phone.
             if entry.kind == .playlist, entry.collection != .downloaded,
-               library.songs(in: entry.collection).contains(where: \.isDownloaded) {
+               songs(of: entry).contains(where: \.isDownloaded) {
                 Image(systemName: "arrow.down.circle.fill")
                     .font(.system(size: size))
                     .foregroundColor(.accent)
@@ -458,12 +497,12 @@ struct LibraryHomeView: View {
             }
             if let state = entry.state, let caption = state.caption {
                 Text(caption)
-                    .font(.system(size: size))
+                    .appFont(size)
                     .foregroundColor(state.captionColor)
                     .lineLimit(1)
             } else {
                 Text(entry.subtitle)
-                    .font(.system(size: size))
+                    .appFont(size)
                     .foregroundColor(Color.fg2)
                     .lineLimit(1)
             }
@@ -474,17 +513,14 @@ struct LibraryHomeView: View {
 
     @ViewBuilder
     private func menu(_ entry: LibraryEntry) -> some View {
-        let songs = entry.catalog == nil ? library.songs(in: entry.collection) : []
+        // Under Downloaded the commands take only what's on the phone, like the page it opens.
+        let all = songs(of: entry)
+        let songs = offline ? all.filter(\.isDownloaded) : all
         if !songs.isEmpty {
-            Button { player.play(songs) } label: { Label("Play", systemImage: "play.fill") }
-            Button { player.playShuffled(songs) } label: { Label("Shuffle", systemImage: "shuffle") }
-            Button {
-                if player.current == nil {
-                    player.play(songs)
-                } else {
-                    songs.reversed().forEach { player.playNext($0) }
-                }
-            } label: { Label("Add to Queue", systemImage: "text.insert") }
+            Button { player.play(songs, from: entry.title, collection: entry.collection) } label: { Label("Play", systemImage: "play.fill") }
+            Button { player.playShuffled(songs, from: entry.title, collection: entry.collection) } label: { Label("Shuffle", systemImage: "shuffle") }
+            Button { player.playNext(songs) } label: { Label("Play Next", systemImage: "text.insert") }
+            Button { player.playLast(songs) } label: { Label("Play Last", systemImage: "text.append") }
             Divider()
         }
         Button { togglePin(entry.id) } label: {
@@ -494,7 +530,10 @@ struct LibraryHomeView: View {
             Button { library.toggleLike(album) } label: {
                 Label(album.liked ? "Unlike" : "Like", systemImage: album.liked ? "heart.slash" : "heart")
             }
-            Button(role: .destructive) { removingAlbum = album } label: { Label("Remove from Library…", systemImage: "trash") }
+            let info = library.albumConfirmInfo(for: album)
+            AlbumMenuManagement(info: info) { kind in
+                albumConfirmation = AlbumConfirmation(kind: kind, info: info)
+            }
         }
         if let catalog = entry.catalog {
             Button(role: .destructive) { library.toggleLike(catalog) } label: { Label("Remove from Library", systemImage: "heart.slash") }
@@ -504,7 +543,7 @@ struct LibraryHomeView: View {
                 renameText = playlist.name
                 renaming = playlist
             } label: { Label("Rename", systemImage: "pencil") }
-            Button { exportPlaylist(playlist, songs: songs) } label: {
+            Button { exportPlaylist(playlist, songs: all) } label: {
                 Label("Export Playlist File", systemImage: "square.and.arrow.up")
             }
             Divider()

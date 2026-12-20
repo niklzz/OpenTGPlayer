@@ -27,6 +27,12 @@ let playlist = ForumFormat.parsePlaylist("Yandex Music Offline\n#tmplaylist #pl_
 check(playlist?.key == "pl_k3f9x2" && playlist?.name == "Yandex Music Offline", "playlist \(String(describing: playlist))")
 check(ForumFormat.parsePlaylist("tm: ym=19343403") == nil, "a track in the topic is not a playlist")
 
+// A ♥ tap, as the helper reads it (helper/test_fmt.py test_track_like: the same text).
+check(ForumFormat.trackLike(uid: "k3f9x2a", like: true, at: 1766236000.5) == "#tmtracklike\ntrack: k3f9x2a\naction: add\nat: 1766236000.5", "track like")
+check(ForumFormat.trackLike(uid: "k3f9x2a", like: false, at: 1766236000).hasSuffix("action: remove\nat: 1766236000.0"), "track unlike")
+check(ForumFormat.catalogLike(id: 1590025474, artist: "Кино", title: "Война", album: "Группа крови", duration: 248, like: true, at: 1766236000.5)
+      == "#tmtracklike\ncatalog: 1590025474\nsong: Кино — Война\nalbum: Группа крови\nduration: 248\naction: add\nat: 1766236000.5", "catalog like")
+
 // Track numbers, as the helper names files.
 check(ForumFormat.trackNumber(fileName: "03 Numb.m4a") == 3, "03")
 check(ForumFormat.trackNumber(fileName: "1-12 Song.flac") == 12, "disc-track")
@@ -59,4 +65,10 @@ check(ForumFormat.trackUid(in: "#tm_abc123 #tr_k3f9x2a") == "k3f9x2a" && ForumFo
 check(ForumFormat.albumId(in: "#tm_abc123 #tr_k3f9x2a") == "abc123", "album id next to a track uid")
 let snapshot = ForumFormat.links(Data(#"{"v":1,"tracks":[{"id":"k3f9x2a","itunes":["528437514"],"yandex":["1710"],"m":[4500]},{"id":"zzzzzzz","m":[1]}]}"#.utf8))
 check(snapshot?.count == 2 && snapshot?.contains { $0 == ("itunes", "528437514", "k3f9x2a") } == true, "links.json \(String(describing: snapshot))")
+// The helper's liked.json (helper/app/__main__.py publish_liked).
+let liked = ForumFormat.liked(Data(#"{"v":1,"at":1797026621,"liked":["k3f9x2a","zzzzzzz"]}"#.utf8))
+check(liked?.at == 1797026621 && liked?.uids == ["k3f9x2a", "zzzzzzz"], "liked.json \(String(describing: liked))")
+check(ForumFormat.liked(Data(#"{"v":1}"#.utf8)) == nil, "not a liked.json")
+
 print("ok")
+

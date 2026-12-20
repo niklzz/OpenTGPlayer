@@ -21,7 +21,7 @@ struct SongsListView: View {
                     .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 10, trailing: 20))
             }
             ForEach(Array(shown.enumerated()), id: \.element.id) { offset, song in
-                Button { player.play(shown, startAt: offset) } label: {
+                Button { player.play(shown, startAt: offset, from: String(localized: "Songs")) } label: {
                     SongRow(song: song, isCurrent: song.id == currentId)
                 }
                 .buttonStyle(.plain)
@@ -38,6 +38,10 @@ struct SongsListView: View {
                     DownloadSwipe(song: song)
                     Button { player.playNext(song) } label: { Image(systemName: "text.insert") }
                         .tint(.indigo)
+                        .accessibilityLabel("Play Next")
+                    Button { player.addToQueue(song) } label: { Image(systemName: "text.append") }
+                        .tint(.teal)
+                        .accessibilityLabel("Play Last")
                     Button { playlistTarget = song } label: { Image(systemName: "text.badge.plus") }
                         .tint(.gray)
                 }
@@ -75,22 +79,26 @@ struct SongsListView: View {
 /// The Play and Shuffle buttons at the top of a list of songs.
 struct PlayShuffleButtons: View {
     let songs: [Song]
+    var source: String? = String(localized: "Songs")
     @EnvironmentObject private var player: PlayerController
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        HStack(spacing: 14) {
-            button("Play", "play.fill") { player.play(songs) }
-            button("Shuffle", "shuffle") { player.playShuffled(songs) }
+        // Side by side; one over the other when the text is too big for two in a row.
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 14))
+        layout {
+            button("Play", "play.fill") { player.play(songs, from: source) }
+            button("Shuffle", "shuffle") { player.playShuffled(songs, from: source) }
         }
     }
 
     private func button(_ title: LocalizedStringKey, _ icon: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Label(title, systemImage: icon)
-                .font(.system(size: 17, weight: .semibold))
+                .appFont(17, .semibold)
                 .foregroundColor(.accent)
                 .frame(maxWidth: .infinity)
-                .frame(height: 48)
+                .frame(minHeight: 48)
                 .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.fill))
         }
         .buttonStyle(.plain)
@@ -125,7 +133,7 @@ struct AlbumDownloadCard: View {
                 Button(all ? "Remove" : "Download All") {
                     if all { confirmRemove = true } else { songs.filter { !$0.isDownloaded }.forEach { library.download($0.id) } }
                 }
-                .font(.system(size: 14, weight: .semibold))
+                .appFont(14, .semibold)
                 .foregroundColor(.accent)
                 .buttonStyle(.plain)
             }

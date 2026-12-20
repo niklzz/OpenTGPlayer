@@ -75,6 +75,7 @@ struct Album: Identifiable, Hashable {
     var itunesId: Int64? = nil
     var liked = false        // your ❤️ on the album's card in the storage
     var hot: Set<Int> = []   // track numbers marked popular (⚡ on the album page)
+    var chatId: Int64 = 0    // the storage chat the card lives in (confirmations bind to it)
 
     var coverURL: String? {
         coverFile.map { LibraryStore.coversFolder.appendingPathComponent($0).absoluteString }
@@ -89,6 +90,35 @@ enum SongCollection: Hashable {
     case playlist(Int64)
     case album(String)
     case artist(Int64)
+
+    /// How the listening history names a collection ("album:tm_a1", "playlist:3", "liked", "artist:2");
+    /// the lists of everything (all, downloaded) aren't collections you come back to.
+    var historyKey: String? {
+        switch self {
+        case .liked: return "liked"
+        case .playlist(let id): return "playlist:\(id)"
+        case .album(let key): return "album:\(key)"
+        case .artist(let id): return "artist:\(id)"
+        case .all, .telegram, .downloaded: return nil
+        }
+    }
+
+    init?(historyKey key: String) {
+        let parts = key.split(separator: ":", maxSplits: 1).map(String.init)
+        switch (parts.first, parts.count > 1 ? parts[1] : nil) {
+        case ("liked", nil): self = .liked
+        case ("album", let value?): self = .album(value)
+        case ("playlist", let value?): guard let id = Int64(value) else { return nil }; self = .playlist(id)
+        case ("artist", let value?): guard let id = Int64(value) else { return nil }; self = .artist(id)
+        default: return nil
+        }
+    }
+}
+
+/// What you came back to (newest first) and what you play most, as collections, for this storage only.
+struct ListeningSummary: Equatable {
+    var recent: [SongCollection] = []
+    var frequent: [SongCollection] = []
 }
 
 enum SongSort: String, CaseIterable, Identifiable {
@@ -96,4 +126,17 @@ enum SongSort: String, CaseIterable, Identifiable {
     case title = "Title"
     case artist = "Artist"
     var id: String { rawValue }
+}
+
+/// How many tracks a release has and how many of them are in Telegram and on this iPhone.
+/// `total` is 0 when the release size isn't known: counts then show without a denominator.
+struct AlbumCounts: Equatable, Hashable {
+    var total: Int
+    var inTG: Int
+    var onPhone: Int
+
+    /// "8 of 13", or "8" when the release size is unknown.
+    func text(_ value: Int) -> String {
+        total > 0 ? "\(value)/\(total)" : "\(value)"   // 1/16, as in the mockups: short enough for one row
+    }
 }

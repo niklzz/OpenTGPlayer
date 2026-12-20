@@ -55,14 +55,14 @@ struct LoginView: View {
 
     private func title(_ text: LocalizedStringKey, _ detail: String? = nil) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(text).font(.system(size: 30, weight: .bold)).foregroundColor(.fg)
-            if let detail { Text(detail).font(.system(size: 16)).foregroundColor(.fg2).fixedSize(horizontal: false, vertical: true) }
+            Text(text).appFont(30, .bold).foregroundColor(.fg)
+            if let detail { Text(detail).appFont(16).foregroundColor(.fg2).fixedSize(horizontal: false, vertical: true) }
         }
     }
 
     private func field<Field: View>(@ViewBuilder _ content: () -> Field) -> some View {
         content()
-            .font(.system(size: 17))
+            .appFont(17)
             .foregroundColor(.fg)
             .padding(.horizontal, 16)
             .frame(height: 48)
@@ -89,7 +89,7 @@ struct LoginView: View {
 
     private func secondary(_ text: LocalizedStringKey, action: @escaping () -> Void) -> some View {
         Button(text, action: action)
-            .font(.system(size: 14))
+            .appFont(14)
             .foregroundColor(.fg2)
             .frame(maxWidth: .infinity)
             .padding(.top, 14)
@@ -98,7 +98,7 @@ struct LoginView: View {
     @ViewBuilder
     private var errorLine: some View {
         if let error = localError ?? telegram.lastError {
-            Text(error).font(.system(size: 14)).foregroundColor(.red).padding(.top, 12)
+            Text(error).appFont(14).foregroundColor(.red).padding(.top, 12)
         }
     }
 
@@ -112,9 +112,9 @@ struct LoginView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                 .shadow(color: Color.accent.opacity(0.25), radius: 12, y: 8)
                 .padding(.top, 20)
-            Text("OpenTGPlayer").font(.system(size: 32, weight: .bold)).foregroundColor(.fg).padding(.top, 22)
+            Text("OpenTGPlayer").appFont(32, .bold).foregroundColor(.fg).padding(.top, 22)
             Text("Your music is kept in your own Telegram. Sign in with your number — no subscriptions, no one else's servers.")
-                .font(.system(size: 16)).foregroundColor(.fg2).padding(.top, 8).fixedSize(horizontal: false, vertical: true)
+                .appFont(16).foregroundColor(.fg2).padding(.top, 8).fixedSize(horizontal: false, vertical: true)
             field {
                 TextField("+7 900 000-00-00", text: $phone)
                     .keyboardType(.phonePad)
@@ -122,7 +122,7 @@ struct LoginView: View {
                     .focused($focused)
             }
             .padding(.top, 34)
-            Text("The code comes in the Telegram app.").font(.system(size: 13)).foregroundColor(.fg2).padding(.top, 8).padding(.leading, 16)
+            Text("The code comes in the Telegram app.").appFont(13).foregroundColor(.fg2).padding(.top, 8).padding(.leading, 16)
             errorLine
             Spacer()
             mainButton("Next", enabled: phone.filter(\.isNumber).count >= 10) { await telegram.submitPhone(phone) }
@@ -140,7 +140,7 @@ struct LoginView: View {
                     ForEach(0..<5, id: \.self) { index in
                         let digits = Array(code)
                         Text(index < digits.count ? String(digits[index]) : "")
-                            .font(.system(size: 28, weight: .semibold))
+                            .appFont(28, .semibold)
                             .foregroundColor(.fg)
                             .frame(maxWidth: .infinity)
                             .frame(height: 62)
@@ -164,7 +164,7 @@ struct LoginView: View {
             .padding(.top, 34)
             errorLine
             Button("Send the Code Again") { Task { await telegram.resendCode() } }
-                .font(.system(size: 14)).foregroundColor(.accent).padding(.top, 16)
+                .appFont(14).foregroundColor(.accent).padding(.top, 16)
             Spacer()
         }
         .onAppear { focused = true }
@@ -253,7 +253,7 @@ struct LoginView: View {
 
     private func messageStep(_ text: String) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(text).font(.system(size: 16)).foregroundColor(.fg)
+            Text(text).appFont(16).foregroundColor(.fg)
             Spacer()
             mainButton("Start Over") { telegram.logOut() }
         }
@@ -264,7 +264,7 @@ struct LoginView: View {
             HStack(spacing: 14) {
                 AccountBadge(size: 56)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Signed in").font(.system(size: 22, weight: .bold)).foregroundColor(.fg)
+                    Text("Signed in").appFont(22, .bold).foregroundColor(.fg)
                     if !telegram.accountName.isEmpty { Text(telegram.accountName).foregroundColor(.fg2) }
                 }
             }
@@ -277,7 +277,7 @@ struct LoginView: View {
         Button { telegram.logOut() } label: {
             HStack(spacing: 2) {
                 Image(systemName: "chevron.left").font(.system(size: 19, weight: .semibold))
-                Text(text).font(.system(size: 17))
+                Text(text).appFont(17)
             }
             .foregroundColor(.accent)
             .frame(height: 44)

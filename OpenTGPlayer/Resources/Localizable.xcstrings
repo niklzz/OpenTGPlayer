@@ -443,16 +443,6 @@
         }
       }
     },
-    "This playlist is empty.\nHold a song and choose Add to Playlist.": {
-      "localizations": {
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Плейлист пуст.\nУдерживайте трек и выберите «Добавить в плейлист»."
-          }
-        }
-      }
-    },
     "No songs here yet.": {
       "localizations": {
         "ru": {
@@ -853,16 +843,6 @@
         }
       }
     },
-    "Add to Queue": {
-      "localizations": {
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "В очередь"
-          }
-        }
-      }
-    },
     "Play Next": {
       "localizations": {
         "ru": {
@@ -878,7 +858,7 @@
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Играть последним"
+            "value": "В конец очереди"
           }
         }
       }
@@ -1745,16 +1725,6 @@
         }
       }
     },
-    "%lld of %lld in queue": {
-      "localizations": {
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$lld из %2$lld в очереди"
-          }
-        }
-      }
-    },
     "↓ On iPhone": {
       "localizations": {
         "ru": {
@@ -2335,16 +2305,6 @@
         }
       }
     },
-    "Lyrics searches send song information to LRCLIB when you open lyrics.": {
-      "localizations": {
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "При открытии текста песни её данные уходят в LRCLIB."
-          }
-        }
-      }
-    },
     "Log Out of Telegram": {
       "localizations": {
         "ru": {
@@ -2891,6 +2851,1086 @@
           "stringUnit": {
             "state": "translated",
             "value": "Скриншот, логи и заметка — на телефоне"
+          }
+        }
+      }
+    },
+    " Its downloads (%@) will also be deleted from this iPhone.": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": " Загрузки на этом iPhone (%@) тоже удалятся."
+          }
+        }
+      }
+    },
+    "%lld in TG": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld в TG"
+          }
+        }
+      }
+    },
+    "%lld of %lld": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld из %2$lld"
+          }
+        }
+      }
+    },
+    "30 s": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "30 с"
+          }
+        }
+      }
+    },
+    "Add %lld": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Добавить %1$lld"
+          }
+        }
+      }
+    },
+    "Add to TG": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Добавить в TG"
+          }
+        }
+      }
+    },
+    "Adding…": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Добавляется…"
+          }
+        }
+      }
+    },
+    "Album deleted from Telegram": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Альбом удалён из Telegram"
+          }
+        }
+      }
+    },
+    "Album hidden": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Альбом скрыт"
+          }
+        }
+      }
+    },
+    "Back to the player": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Назад в плеер"
+          }
+        }
+      }
+    },
+    "Catalog is unavailable": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Каталог недоступен"
+          }
+        }
+      }
+    },
+    "Check the connection and try again.": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Проверьте соединение и попробуйте ещё раз."
+          }
+        }
+      }
+    },
+    "Choose a Telegram group with topics: topics become artists and playlists. We read its music into your library. Requests and album likes are sent to this group; removing music asks for your confirmation first.": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Выберите группу Telegram с темами: темы становятся исполнителями и плейлистами. Мы читаем её музыку в вашу медиатеку. Заявки и отметки «Нравится» у альбомов отправляются в эту группу; удаление музыки спрашивает подтверждение."
+          }
+        }
+      }
+    },
+    "Close Player": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Свернуть"
+          }
+        }
+      }
+    },
+    "Connect OpenTGPlayer Helper, then refresh the group list.": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Подключите OpenTGPlayer Helper, затем обновите список групп."
+          }
+        }
+      }
+    },
+    "Connect Telegram": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Подключить Telegram"
+          }
+        }
+      }
+    },
+    "Connect Telegram in Account to get your library and request music.": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Подключите Telegram в Аккаунте, чтобы получить медиатеку и заказывать музыку."
+          }
+        }
+      }
+    },
+    "Couldn't Get the Album": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось получить альбом"
+          }
+        }
+      }
+    },
+    "Couldn't hide the album": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось скрыть альбом"
+          }
+        }
+      }
+    },
+    "Couldn't read the storage.": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось прочитать хранилище."
+          }
+        }
+      }
+    },
+    "Couldn't remove downloads": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось удалить загрузки"
+          }
+        }
+      }
+    },
+    "Delete Forever": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Удалить навсегда"
+          }
+        }
+      }
+    },
+    "Delete from Telegram": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Удалить из Telegram"
+          }
+        }
+      }
+    },
+    "Delete from Telegram?": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Удалить из Telegram?"
+          }
+        }
+      }
+    },
+    "Deleting from Telegram…": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Удаление из Telegram…"
+          }
+        }
+      }
+    },
+    "Downloads removed": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Загрузки удалены"
+          }
+        }
+      }
+    },
+    "Finished — checking your library": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Готово — проверяем медиатеку"
+          }
+        }
+      }
+    },
+    "Hide Album?": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Скрыть альбом?"
+          }
+        }
+      }
+    },
+    "Hide from Library": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Скрыть из медиатеки"
+          }
+        }
+      }
+    },
+    "Hiding and deleting are available after the request finishes.": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Скрытие и удаление доступны после завершения заявки."
+          }
+        }
+      }
+    },
+    "It is no longer in the current storage.": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Его больше нет в текущем хранилище."
+          }
+        }
+      }
+    },
+    "It stays in Telegram; you can bring it back in Account → Hidden. Downloads are not restored automatically.": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "В Telegram всё останется. Вернуть альбом можно через «Аккаунт → Скрытое». Загрузки сами не восстановятся."
+          }
+        }
+      }
+    },
+    "Listen to Samples for Now": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Пока слушать сэмплы"
+          }
+        }
+      }
+    },
+    "Move %@": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Переместить %@"
+          }
+        }
+      }
+    },
+    "Move Down": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "На строку ниже"
+          }
+        }
+      }
+    },
+    "Move Up": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "На строку выше"
+          }
+        }
+      }
+    },
+    "Next · %@": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Далее · %@"
+          }
+        }
+      }
+    },
+    "Next · %lld": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Далее · %lld"
+          }
+        }
+      }
+    },
+    "No groups with topics found": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Группы с темами не найдены"
+          }
+        }
+      }
+    },
+    "No matching songs": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Нет подходящих треков"
+          }
+        }
+      }
+    },
+    "No more songs": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Больше треков нет"
+          }
+        }
+      }
+    },
+    "Now Playing": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сейчас играет"
+          }
+        }
+      }
+    },
+    "Opens the queue": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Открывает очередь"
+          }
+        }
+      }
+    },
+    "Play · %lld": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Слушать · %1$lld"
+          }
+        }
+      }
+    },
+    "Previous Song": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Предыдущий трек"
+          }
+        }
+      }
+    },
+    "Queue cleared": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Очередь очищена"
+          }
+        }
+      }
+    },
+    "Queue is empty": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Очередь пуста"
+          }
+        }
+      }
+    },
+    "Refresh List": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Обновить список"
+          }
+        }
+      }
+    },
+    "Remove %@": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Убрать %@"
+          }
+        }
+      }
+    },
+    "Remove Downloads from iPhone": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Удалить загрузки с iPhone"
+          }
+        }
+      }
+    },
+    "Remove Downloads from iPhone?": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Удалить загрузки?"
+          }
+        }
+      }
+    },
+    "Remove from Queue": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Убрать из очереди"
+          }
+        }
+      }
+    },
+    "Reset Filters": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сбросить фильтры"
+          }
+        }
+      }
+    },
+    "Return to %@": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Вернуться к %@"
+          }
+        }
+      }
+    },
+    "Sample · 30 s": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сэмпл · 30 с"
+          }
+        }
+      }
+    },
+    "Separate copies in playlist topics stay. This can't be undone.": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Отдельные копии в темах плейлистов сохранятся. Отменить удаление нельзя."
+          }
+        }
+      }
+    },
+    "Showing the saved tracklist; tracks in your library still play.": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Показан сохранённый список треков; треки в медиатеке по-прежнему играют."
+          }
+        }
+      }
+    },
+    "Showing tracks in your library.": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Показаны треки из вашей медиатеки."
+          }
+        }
+      }
+    },
+    "Showing tracks in your library. Reconnect to see the whole album.": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Показаны треки из вашей медиатеки. Подключитесь к сети, чтобы увидеть весь альбом."
+          }
+        }
+      }
+    },
+    "Song removed": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Трек убран"
+          }
+        }
+      }
+    },
+    "Telegram didn't answer": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Telegram не ответил"
+          }
+        }
+      }
+    },
+    "Telegram didn't answer in time.": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Telegram не ответил вовремя."
+          }
+        }
+      }
+    },
+    "Telegram isn't connected": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Telegram не подключён"
+          }
+        }
+      }
+    },
+    "Telegram isn't connected.": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Telegram не подключён."
+          }
+        }
+      }
+    },
+    "Telegram isn't connected. Samples play now; connect it to get your library and request music.": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Telegram не подключён. Сейчас играют только сэмплы; подключите его, чтобы получить медиатеку и заказывать музыку."
+          }
+        }
+      }
+    },
+    "The album is no longer in the current storage.": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Альбома больше нет в текущем хранилище."
+          }
+        }
+      }
+    },
+    "The album will disappear from your library on this iPhone only.": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Альбом исчезнет из медиатеки только на этом iPhone."
+          }
+        }
+      }
+    },
+    "The album's card and tracks will be removed from Telegram on all devices.": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Карточка альбома и его треки исчезнут из Telegram на всех устройствах."
+          }
+        }
+      }
+    },
+    "The library took too long to load. Check the connection and try again.": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Медиатека загружалась слишком долго. Проверьте соединение и попробуйте ещё раз."
+          }
+        }
+      }
+    },
+    "The request is still in progress": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Заявка ещё выполняется"
+          }
+        }
+      }
+    },
+    "The storage couldn't be read. Try again later.": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось прочитать хранилище. Попробуйте позже."
+          }
+        }
+      }
+    },
+    "Undo": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Отменить"
+          }
+        }
+      }
+    },
+    "You'll remove %@ from this iPhone. The album stays in Telegram and in your library; tracks can be downloaded again.": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "С этого iPhone удалится %@. Альбом останется в Telegram и медиатеке; треки можно скачать снова."
+          }
+        }
+      }
+    },
+    "iTunes didn't return the album. Nothing was requested.": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iTunes не вернул альбом. Ничего не заказано."
+          }
+        }
+      }
+    },
+    "All": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Все"
+          }
+        }
+      }
+    },
+    "Mine": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Мои"
+          }
+        }
+      }
+    },
+    "Find in Library": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Поиск в медиатеке"
+          }
+        }
+      }
+    },
+    "Add Songs": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Добавить треки"
+          }
+        }
+      }
+    },
+    "Recent Searches": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Недавние"
+          }
+        }
+      }
+    },
+    "Remove %@ from Recent Searches": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Убрать %@ из недавних"
+          }
+        }
+      }
+    },
+    "All %lld in your library": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Все %lld в медиатеке"
+          }
+        }
+      }
+    },
+    "Album · %@ · in your library": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Альбом · %@ · в медиатеке"
+          }
+        }
+      }
+    },
+    "Nothing in your library matches “%@”": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "В медиатеке нет совпадений с «%@»"
+          }
+        }
+      }
+    },
+    "Nothing in your library matches “%@”.": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "В медиатеке нет совпадений с «%@»."
+          }
+        }
+      }
+    },
+    "Search Everything": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Искать везде"
+          }
+        }
+      }
+    },
+    "Offline: %lld of %lld on this iPhone": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Офлайн: %lld из %lld на iPhone"
+          }
+        }
+      }
+    },
+    "Offline: %lld on this iPhone": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Офлайн: %lld на iPhone"
+          }
+        }
+      }
+    },
+    "%@, in the playlist": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@, уже в плейлисте"
+          }
+        }
+      }
+    },
+    "Add %@": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Добавить %@"
+          }
+        }
+      }
+    },
+    "This playlist is empty.": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Плейлист пока пуст."
+          }
+        }
+      }
+    },
+    "The playlist could not be saved.": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось сохранить плейлист."
+          }
+        }
+      }
+    },
+    "Continue Listening": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Продолжить слушать"
+          }
+        }
+      }
+    },
+    "Recommended for You": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Рекомендации для вас"
+          }
+        }
+      }
+    },
+    "You Play Often": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Часто слушаете"
+          }
+        }
+      }
+    },
+    "Nothing here yet.": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Пока пусто."
+          }
+        }
+      }
+    },
+    "Shows all": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Открывает всё"
+          }
+        }
+      }
+    },
+    "Clear History": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Очистить историю"
+          }
+        }
+      }
+    },
+    "Clear listening history and recent searches?": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Очистить историю прослушиваний и недавние запросы?"
+          }
+        }
+      }
+    },
+    "Continue Listening and You Play Often start over. Your music stays.": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "«Продолжить слушать» и «Часто слушаете» начнутся заново. Музыка останется."
+          }
+        }
+      }
+    },
+    "Lyrics searches send song information to LRCLIB when you open lyrics. What you listened to and searched for stays on this iPhone, apart for each music group.": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "При открытии текста песни данные о ней отправляются в LRCLIB. История прослушиваний и запросов хранится только на этом iPhone, отдельно для каждой музыкальной группы."
+          }
+        }
+      }
+    },
+    "Lyrics": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Текст"
+          }
+        }
+      }
+    },
+    "Queue": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Очередь"
+          }
+        }
+      }
+    },
+    "Repeat": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Повтор"
+          }
+        }
+      }
+    },
+    "One song": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Один трек"
+          }
+        }
+      }
+    },
+    "Off": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Выкл."
+          }
+        }
+      }
+    },
+    "On": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Вкл."
+          }
+        }
+      }
+    },
+    "AirPlay": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AirPlay"
+          }
+        }
+      }
+    },
+    "Cover of %@": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Обложка: %@"
           }
         }
       }

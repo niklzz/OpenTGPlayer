@@ -43,8 +43,8 @@ struct ToastView: View {
                 .frame(width: 28, height: 28)
                 .background(Circle().fill(tint))
             VStack(alignment: .leading, spacing: 1) {
-                Text(toast.text).font(.system(size: 14, weight: .semibold))
-                Text(toast.detail).font(.system(size: 13)).opacity(0.7).lineLimit(1)
+                Text(toast.text).appFont(14, .semibold)
+                Text(toast.detail).appFont(13).opacity(0.7).lineLimit(1)
             }
             .foregroundColor(.white)
             Spacer(minLength: 4)
@@ -89,19 +89,36 @@ struct ToastView: View {
 enum CatalogAlbumStatus: Equatable {
     case none, waiting, adding(Double?), failed, partial(have: Int, of: Int), inLibrary
 
-    @MainActor static func of(_ album: Catalog.Album, library: LibraryStore, requests: RequestStore) -> CatalogAlbumStatus {
-        let have = library.ownedAlbum(album).map { library.songs(in: .album($0.id)).count } ?? 0
-        let complete = have > 0 && (album.count == 0 || have >= album.count)
-        if let request = requests.latest(album: album.id), !complete {
+    /// Status over the same counts as the album page: a card is found by its iTunes id; tracks are counted
+    /// by distinct recordings (or catalog track ids when the tracklist is given). A server thumbs-up alone
+    /// doesn't make the album complete — the actual tracks in the library decide.
+    @MainActor static func of(_ album: Catalog.Album, library: LibraryStore, requests: RequestStore,
+                              card: Album? = nil, tracks: [Catalog.Track]? = nil) -> CatalogAlbumStatus {
+        let card = card ?? library.ownedAlbum(album)
+        let counts: AlbumCounts
+        if let tracks, !tracks.isEmpty {
+            counts = library.albumCounts(tracks: tracks, total: album.count > 0 ? album.count : nil)
+        } else if let card {
+            let total = album.count > 0 ? album.count : (Catalog.cachedCount(id: album.id) ?? 0)
+            counts = library.albumCounts(album: card, total: total > 0 ? total : nil)
+        } else {
+            let total = album.count > 0 ? album.count : (Catalog.cachedCount(id: album.id) ?? 0)
+            counts = AlbumCounts(total: total, inTG: 0, onPhone: 0)
+        }
+        let total = counts.total > 0 ? max(counts.total, counts.inTG) : 0
+        let complete = total > 0 && counts.inTG >= total
+        if complete { return .inLibrary }
+        if requests.isSending(album: album.id) { return .waiting }
+        if let request = requests.latest(album: album.id) {
             switch request.status {
             case .sending, .queued: return .waiting
-            case .working: return .adding(album.count > 0 ? Double(have) / Double(album.count) : nil)
+            case .working: return .adding(total > 0 ? Double(counts.inTG) / Double(total) : nil)
             case .failed: return .failed
             case .done: break
             }
         }
-        if complete { return .inLibrary }
-        return have > 0 ? .partial(have: have, of: album.count) : .none
+        if total == 0 { return counts.inTG > 0 ? .inLibrary : .none }
+        return counts.inTG > 0 ? .partial(have: counts.inTG, of: total) : .none
     }
 
     /// The tail of the line under an album in search results.
@@ -125,16 +142,19 @@ struct AlbumActionButton: View {
 
     var body: some View {
         let status = CatalogAlbumStatus.of(album, library: library, requests: requests)
-        Button { act(status) } label: {
-            Text(label(status))
-                .font(.system(size: large ? 14 : 13, weight: .semibold))
-                .foregroundColor(foreground(status))
-                .padding(.horizontal, large ? 14 : 11)
-                .frame(height: large ? 34 : 28)
-                .background(Capsule().fill(status == .none || isPartial(status) ? Color.accent : Color.fill))
+        // A guest (no storage yet) can't order anything: the action is hidden, not shown broken.
+        if library.storage != nil {
+            Button { act(status) } label: {
+                Text(label(status))
+                    .font(.system(size: large ? 14 : 13, weight: .semibold))
+                    .foregroundColor(foreground(status))
+                    .padding(.horizontal, large ? 14 : 11)
+                    .frame(height: large ? 34 : 28)
+                    .background(Capsule().fill(status == .none || isPartial(status) ? Color.accent : Color.fill))
+            }
+            .buttonStyle(.plain)
+            .disabled(!(status == .none || status == .failed || isPartial(status)))
         }
-        .buttonStyle(.plain)
-        .disabled(!(status == .none || status == .failed || isPartial(status)))
     }
 
     private func isPartial(_ status: CatalogAlbumStatus) -> Bool {
@@ -168,6 +188,18 @@ struct AlbumActionButton: View {
         case .none, .partial: requests.request(album: album)
         case .failed: if let request = requests.latest(album: album.id) { requests.retry(request) }
         default: break
+        }
+    }
+}
+
+extension View {
+    /// After iTunes doesn't return an album for "The Whole Album": says so and offers Retry; nothing was ordered.
+    func albumLookupFailedAlert(_ failed: Binding<Bool>, retry: @escaping () -> Void) -> some View {
+        alert("Couldn't Get the Album", isPresented: failed) {
+            Button("Retry", action: retry)
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("iTunes didn't return the album. Nothing was requested.")
         }
     }
 }
@@ -212,28 +244,17 @@ struct RequestsPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline) {
-                Text("Download Requests").font(.system(size: 15, weight: .semibold)).foregroundColor(.fg)
+                Text("Download Requests").appFont(15, .semibold).foregroundColor(.fg)
                 Spacer()
-                Button("Hide", action: close).font(.system(size: 14)).foregroundColor(.accent)
+                Button("Hide", action: close).appFont(14).foregroundColor(.accent)
             }
             .padding(.bottom, 6)
-            ForEach(requests.recent) { request in
-                HStack(spacing: 12) {
-                    ArtworkView(url: request.artwork, size: 40, corner: 5)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("\(request.title) · \(request.subtitle)").font(.system(size: 15)).foregroundColor(.fg).lineLimit(1)
-                        Text(status(request.status)).font(.system(size: 13)).foregroundColor(color(request.status))
-                    }
-                    Spacer(minLength: 4)
-                    if request.status == .failed {
-                        Button("Retry") { requests.retry(request) }
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundColor(.accent)
-                    }
-                }
-                .padding(.vertical, 8)
-                .overlay(alignment: .top) { Rectangle().fill(Color.hairline).frame(height: 0.5) }
+            // As tall as its rows, then it scrolls: big text or many requests never push it off the screen.
+            ViewThatFits(in: .vertical) {
+                rows
+                ScrollView { rows }
             }
+            .frame(maxHeight: UIScreen.main.bounds.height * 0.45)
         }
         .padding(.horizontal, 16)
         .padding(.top, 14)
@@ -242,11 +263,40 @@ struct RequestsPanel: View {
         .shadow(color: .black.opacity(0.3), radius: 20, y: 16)
     }
 
+    private var rows: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(requests.recent) { request in
+                HStack(spacing: 12) {
+                    ArtworkView(url: request.artwork, size: 40, corner: 5)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("\(request.title) · \(request.subtitle)").appFont(15).foregroundColor(.fg).lineLimit(1)
+                        Text(status(request.status)).appFont(13).foregroundColor(color(request.status))
+                    }
+                    Spacer(minLength: 4)
+                    if request.status == .failed {
+                        Button("Retry") { requests.retry(request) }
+                            .appFont(14, .semibold)
+                            .foregroundColor(.accent)
+                    } else if request.status == .done {
+                        Button("Open") {
+                            close()
+                            Task { await SongLinks.openAlbum(id: request.itunesAlbum) }
+                        }
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundColor(.accent)
+                    }
+                }
+                .padding(.vertical, 8)
+                .overlay(alignment: .top) { Rectangle().fill(Color.hairline).frame(height: 0.5) }
+            }
+        }
+    }
+
     private func status(_ status: RequestStore.Status) -> String {
         switch status {
         case .sending, .queued: return String(localized: "Waiting on your server")
         case .working: return String(localized: "Adding to TG…")
-        case .done: return String(localized: "Done — in your library")
+        case .done: return String(localized: "Finished — checking your library")
         case .failed: return String(localized: "Didn't work")
         }
     }

@@ -17,7 +17,7 @@ struct LyricsView: View {
             case .plain(let text):
                 ScrollView(showsIndicators: false) {
                     Text(text)
-                        .font(.system(size: 22, weight: .semibold))
+                        .appFont(22, .semibold)
                         .foregroundColor(Color.white.opacity(0.85))
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.vertical, 20)
@@ -75,7 +75,7 @@ private struct SyncedLyrics: View {
                     Color.clear.frame(height: 30)
                     ForEach(lines) { line in
                         Text(line.text.isEmpty ? "♪" : line.text)
-                            .font(.system(size: 28, weight: .bold))
+                            .appFont(28, .bold)
                             .foregroundColor(Color.white.opacity(line.id == active ? 1 : 0.32))
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .scaleEffect(line.id == active ? 1 : 0.97, anchor: .leading)

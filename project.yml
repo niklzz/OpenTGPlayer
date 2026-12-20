@@ -59,7 +59,7 @@ targets:
         ENABLE_BITCODE: NO
         SWIFT_STRICT_CONCURRENCY: minimal
     scheme:
-      testTargets: [OpenTGPlayerTests]
+      testTargets: [OpenTGPlayerTests, OpenTGPlayerUITests]
 
   # Unit + snapshot tests, run inside the app (it stays blank under tests). Run them with scripts/test.sh.
   OpenTGPlayerTests:
@@ -76,3 +76,15 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         PRODUCT_BUNDLE_IDENTIFIER: com.opentgplayer.app.tests
         SWIFT_STRICT_CONCURRENCY: minimal
+
+  OpenTGPlayerUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [Tests/OpenTGPlayerUITests]
+    dependencies:
+      - target: OpenTGPlayer
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.opentgplayer.app.uitests
+        TEST_TARGET_NAME: OpenTGPlayer

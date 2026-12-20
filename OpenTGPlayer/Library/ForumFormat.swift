@@ -8,7 +8,22 @@ enum ForumFormat {
     static let ordersTag = "#tmorders"
     static let serviceTag = "#tmservice"
     static let linksTag = "#tmlinks"           // ⚙ Сервис: links.json, our tracks and their ids on the services
+    static let likedTag = "#tmliked"           // ⚙ Сервис: liked.json, our tracks with your ❤️, newest first
     static let playlistTag = "#tmplaylist"     // first message of a playlist topic: its songs follow, in order (docs/likes-playlists.md)
+    static let trackLikeTag = "#tmtracklike"   // 📥 Заказы: ♥ on a track, for the helper (helper/app/fmt.py parse_track_like)
+
+    /// The command a ♥ tap sends: our id of the recording, add or remove, and when it was tapped (the latest tap wins).
+    static func trackLike(uid: String, like: Bool, at: Double) -> String {
+        "\(trackLikeTag)\ntrack: \(uid)\naction: \(like ? "add" : "remove")\nat: \(at)"
+    }
+
+    /// The same for a song not in the storage yet (a sample): its catalog id and names, so the helper can keep the
+    /// like and find the song on the services (helper/app/fmt.py parse_track_like).
+    static func catalogLike(id: Int64, artist: String, title: String, album: String, duration: Int, like: Bool, at: Double) -> String {
+        let line = { (s: String) in s.replacingOccurrences(of: "\n", with: " ") }
+        return "\(trackLikeTag)\ncatalog: \(id)\nsong: \(line(artist)) — \(line(title))\nalbum: \(line(album))\nduration: \(duration)"
+            + "\naction: \(like ? "add" : "remove")\nat: \(at)"
+    }
 
     /// A playlist topic's marker: "Name\n#tmplaylist #pl_xxxxxx\ntm: v=1; src=yandex; ext=…" → ("pl_xxxxxx", "Name").
     static func parsePlaylist(_ caption: String) -> (key: String, name: String)? {
@@ -55,6 +70,14 @@ enum ForumFormat {
                 key == "id" || key == "m" ? nil : (value as? [Any])?.map { (key, "\($0)", uid) }
             }.flatMap { $0 }
         }
+    }
+
+    /// The helper's liked.json (helper/app/__main__.py publish_liked): when it read the ❤️ in the forum, and the
+    /// ids of our tracks that have one, newest like first.
+    static func liked(_ json: Data) -> (at: Double, uids: [String])? {
+        guard let root = try? JSONSerialization.jsonObject(with: json) as? [String: Any],
+              let at = root["at"] as? Double, let uids = root["liked"] as? [String] else { return nil }
+        return (at, uids)
     }
 
     /// "xxxxxx" from "#tm_xxxxxx" (6 lowercase letters or digits).

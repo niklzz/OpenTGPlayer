@@ -91,6 +91,12 @@ struct MiniPlayerBar: View {
                 }
                 Spacer(minLength: 4)
                 RequestsBadge(open: $requestsOpen)
+                if song.isSample, player.returnPoint != nil {
+                    Button { player.returnFromSample() } label: {
+                        Image(systemName: "arrow.uturn.backward").font(.system(size: 18, weight: .semibold)).frame(width: 44, height: 44)
+                    }
+                    .accessibilityLabel(String(localized: "Return to \(player.returnSong?.title ?? "")"))
+                }
                 Button { player.togglePlay() } label: {
                     ZStack {
                         if player.isLoading && !player.isPlaying {
@@ -99,11 +105,11 @@ struct MiniPlayerBar: View {
                             Image(systemName: player.isPlaying ? "pause.fill" : "play.fill").font(.system(size: 21))
                         }
                     }
-                    .frame(width: 40, height: 44)
+                    .frame(width: 44, height: 44)
                 }
                 .accessibilityLabel(player.isPlaying ? "Pause" : "Play")
                 Button { player.next() } label: {
-                    Image(systemName: "forward.fill").font(.system(size: 21)).frame(width: 40, height: 44)
+                    Image(systemName: "forward.fill").font(.system(size: 21)).frame(width: 44, height: 44)
                 }
                 .disabled(!player.hasNext)
                 .accessibilityLabel("Next Song")

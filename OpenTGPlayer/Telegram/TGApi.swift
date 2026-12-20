@@ -59,22 +59,22 @@ enum TGApi {
 
     // MARK: Chats
 
-    static func loadChats() async -> [TGChat] {
+    /// Every chat of the main list. Throws when Telegram can't give the list, so a failed
+    /// request can't be mistaken for an account with no chats.
+    static func loadChats() async throws -> [TGChat] {
         // getChats only returns chats TDLib already has, so ask it to load the list first.
         for _ in 0..<6 {
             do {
                 _ = try await send(["@type": "loadChats", "chat_list": ["@type": "chatListMain"], "limit": 200])
-            } catch {
-                break // 404: everything is loaded
+            } catch let error as TDError where error.code == 404 {
+                break // everything is loaded
             }
         }
-        guard let result = try? await send(["@type": "getChats", "chat_list": ["@type": "chatListMain"], "limit": 1000]) else {
-            return []
-        }
+        let result = try await send(["@type": "getChats", "chat_list": ["@type": "chatListMain"], "limit": 1000])
         let myId = (try? await send(["@type": "getMe"]))?.int64("id") ?? 0
         var chats: [TGChat] = []
         for id in result.int64s("chat_ids") {
-            guard let chat = try? await send(["@type": "getChat", "chat_id": id]) else { continue }
+            let chat = try await send(["@type": "getChat", "chat_id": id])
             guard let type = chat.object("type") else { continue }
             let kind: String
             switch type.tdType {
@@ -192,22 +192,43 @@ enum TGApi {
 
     // MARK: Storage forum
 
-    /// Whether the chat is a supergroup with topics, the shape of a storage.
-    static func isForum(chatId: Int64) async -> Bool {
-        guard let chat = try? await send(["@type": "getChat", "chat_id": chatId]),
-              let type = chat.object("type"), type.tdType == "chatTypeSupergroup", !type.bool("is_channel"),
-              let group = try? await send(["@type": "getSupergroup", "supergroup_id": type.int64("supergroup_id")])
-        else { return false }
+    /// Whether the chat is a supergroup with topics, the shape of a storage. Throws when Telegram can't tell:
+    /// an unreachable chat isn't the same as one without topics.
+    static func isForum(chatId: Int64) async throws -> Bool {
+        let chat = try await send(["@type": "getChat", "chat_id": chatId])
+        guard let type = chat.object("type"), type.tdType == "chatTypeSupergroup", !type.bool("is_channel") else {
+            return false
+        }
+        let group = try await send(["@type": "getSupergroup", "supergroup_id": type.int64("supergroup_id")])
         return group.bool("is_forum")
     }
 
-    /// Group chats with topics, the candidates for the storage.
-    static func loadForums() async -> [TGChat] {
-        var forums: [TGChat] = []
-        for chat in await loadChats() where chat.kind == "Group" {
-            if await isForum(chatId: chat.id) { forums.append(chat) }
+    /// Group chats with topics, the candidates for the storage. Throws when Telegram can't be reached:
+    /// a failed request mustn't look like "there are no groups".
+    static func loadForums() async throws -> [TGChat] {
+        try await withTimeout(15) {
+            var forums: [TGChat] = []
+            for chat in try await loadChats() where chat.kind == "Group" {
+                if try await isForum(chatId: chat.id) { forums.append(chat) }
+            }
+            return forums
         }
-        return forums
+    }
+
+    /// Runs `body`, failing with a timeout error if Telegram doesn't answer in `seconds`.
+    private static func withTimeout<T>(_ seconds: Double, _ body: @escaping () async throws -> T) async throws -> T {
+        try await withThrowingTaskGroup(of: T.self) { group in
+            group.addTask { try await body() }
+            group.addTask {
+                try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+                throw TDError(code: 408, message: "Telegram didn't answer in time.")
+            }
+            defer { group.cancelAll() }
+            guard let first = try await group.next() else {
+                throw TDError(code: 408, message: "Telegram didn't answer in time.")
+            }
+            return first
+        }
     }
 
     /// Every topic of a forum except General.

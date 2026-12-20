@@ -4,6 +4,16 @@ import SwiftUI
 // Every main screen over the fixture library (Debug/Fixtures.swift): open this file and the canvas shows them all.
 // The snapshot tests (Tests/OpenTGPlayerTests/ScreenSnapshotTests.swift) draw the same screens.
 
+#Preview("Storage · timeout") {
+    NavigationStack {
+        StoragePickerView(onDone: {}, loadForums: { throw TDError(code: 408, message: "timeout") })
+    }.fixtureEnvironment(Fixtures.library(empty: true))
+}
+
+#Preview("Search · guest") {
+    NavigationStack { SearchView(loadCharts: { [] }) }.fixtureEnvironment(Fixtures.library(empty: true))
+}
+
 #Preview("Songs") {
     NavigationStack { SongsListView() }.fixtureEnvironment(Fixtures.library())
 }
@@ -46,5 +56,19 @@ import SwiftUI
     let library = Fixtures.library()
     Fixtures.stagePlayer(library)
     return NowPlayingView().fixtureEnvironment(library)
+}
+
+#Preview("Now Playing · sample") {
+    let library = Fixtures.library()
+    PlayerController.loadsMedia = false
+    Fixtures.stageSample(library)
+    return NowPlayingView().fixtureEnvironment(library)
+}
+
+#Preview("Queue") {
+    let library = Fixtures.library()
+    Fixtures.stagePlayer(library)
+    PlayerController.shared.playLast([library.song(Fixtures.id(201))!])
+    return QueueSheet().fixtureEnvironment(library)
 }
 #endif

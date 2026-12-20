@@ -10,11 +10,13 @@ struct SongRow: View {
     var subtitle: String? = nil   // instead of the artist, e.g. the album on an artist's page
     var divider = false           // a hairline under the text, for rows outside a List
 
+    @EnvironmentObject private var library: LibraryStore
+
     var body: some View {
         HStack(spacing: number == nil ? 12 : 14) {
             if let number {
                 Text("\(number)")
-                    .font(.system(size: 15).monospacedDigit())
+                    .appFont(15, mono: true)
                     .foregroundColor(isCurrent ? .accent : .fg2)
                     .frame(width: 22, alignment: .trailing)
                     .overlay(alignment: .leading) {
@@ -33,19 +35,19 @@ struct SongRow: View {
             HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(song.title)
-                        .font(.system(size: 16))
+                        .appFont(16)
                         .foregroundColor(isCurrent ? .accent : .fg)
                         .lineLimit(1)
                     if number == nil {
                         Text(subtitle ?? song.displayArtist)
-                            .font(.system(size: 13))
+                            .appFont(13)
                             .foregroundColor(.fg2)
                             .lineLimit(1)
                     }
                 }
                 Spacer(minLength: 4)
-                if song.liked {
-                    Image(systemName: "heart.fill").font(.system(size: 11)).foregroundColor(.accent)
+                if song.liked {   // a button: tapping it takes the like off (docs/mockups/album-track-like.html)
+                    HeartButton(liked: true, size: 11) { library.toggleLike(song.id) }
                 }
                 SongStateIcon(song: song)
                 // Room for "00:00" whatever the length (or none), so the icons before it stay in one column.
@@ -179,7 +181,9 @@ struct AddToPlaylistSheet: View {
                 TextField("Name", text: $newName)
                 Button("Cancel", role: .cancel) {}
                 Button("Create") {
-                    let id = library.createPlaylist(newName)
+                    guard let id = library.createPlaylist(newName) else {
+                        return ToastCenter.shared.show(.failed, String(localized: "The playlist could not be saved."), newName)
+                    }
                     library.add(songs.map { $0.id }, to: id)
                     dismiss()
                 }
@@ -232,5 +236,25 @@ struct LikedCover: View {
         .frame(width: size, height: size)
         .aspectRatio(1, contentMode: .fit)
         .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
+    }
+}
+
+/// ♡ / ♥ in a row of songs: its own tap inside a row whose tap plays. The hit area reaches past the icon without
+/// taking room from the row's text.
+struct HeartButton: View {
+    let liked: Bool
+    var size: CGFloat = 18
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: liked ? "heart.fill" : "heart")
+                .font(.system(size: size, weight: liked ? .regular : .light))
+                .foregroundColor(liked ? .accent : .fg2)
+                .padding(size < 16 ? 0 : 6)   // small (in a song's row): no room taken beyond the icon's own
+                .contentShape(Rectangle().inset(by: -(32 - size) / 2))
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel(liked ? "Unlike" : "Like")
     }
 }

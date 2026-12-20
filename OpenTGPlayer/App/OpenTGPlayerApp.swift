@@ -16,17 +16,29 @@ struct OpenTGPlayerApp: App {
 
     var body: some Scene {
         WindowGroup {
-            if Self.underTests {
-                Color.clear
+            #if DEBUG
+            if let scenario = Fixtures.uiScenario {
+                ScenarioView(scenario: scenario)
             } else {
-                RootView()
-                    .environmentObject(telegram)
-                    .environmentObject(library)
-                    .environmentObject(player)
-                    .onAppear {
-                        telegram.startIfPossible()
-                    }
+                content
             }
+            #else
+            content
+            #endif
+        }
+    }
+
+    @ViewBuilder private var content: some View {
+        if Self.underTests {
+            Color.clear
+        } else {
+            RootView()
+                .environmentObject(telegram)
+                .environmentObject(library)
+                .environmentObject(player)
+                .onAppear {
+                    telegram.startIfPossible()
+                }
         }
     }
 }

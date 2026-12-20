@@ -10,6 +10,7 @@ struct SettingsView: View {
     @AppStorage(MetadataPrivacy.lyricsKey) private var onlineLyrics = true
     @State private var confirmLogOut = false
     @State private var confirmClearDownloads = false
+    @State private var confirmClearHistory = false
     @State private var downloadsSize: Int64 = 0
 
     var body: some View {
@@ -102,10 +103,20 @@ struct SettingsView: View {
 
             Section {
                 Toggle("Online Lyrics", isOn: $onlineLyrics)
+                Button("Clear History", role: .destructive) { confirmClearHistory = true }
+                    .confirmationDialog("Clear listening history and recent searches?", isPresented: $confirmClearHistory,
+                                        titleVisibility: .visible) {
+                        Button("Clear History", role: .destructive) {
+                            library.clearListeningHistory()
+                            SearchHistory.save([], storage: library.storage?.id)
+                        }
+                    } message: {
+                        Text("Continue Listening and You Play Often start over. Your music stays.")
+                    }
             } header: {
                 Text("Privacy")
             } footer: {
-                Text("Lyrics searches send song information to LRCLIB when you open lyrics.")
+                Text("Lyrics searches send song information to LRCLIB when you open lyrics. What you listened to and searched for stays on this iPhone, apart for each music group.")
             }
 
             if telegram.isReady {

@@ -48,13 +48,14 @@ struct MainView: View {
     @State private var showCreate = false
     @State private var namingPlaylist = false
     @State private var newPlaylistName = ""
+    @State private var searchFocus = 0
 
     var body: some View {
         ZStack(alignment: .bottom) {
             ZStack {
                 page(.home) { HomeView(openSearch: { tab = .search }) }
-                page(.search) { SearchView() }
-                page(.library) { LibraryHomeView(openSearch: { tab = .search }) }
+                page(.search) { SearchView(focusRequest: searchFocus) }
+                page(.library) { LibraryHomeView(openSearch: { tab = .search }, newPlaylist: askPlaylistName) }
             }
             FloatingDock(tab: $tab, showPlayer: $showPlayer, onCreate: { showCreate = true },
                          onReselect: { stacks.popToRoot($0) })
@@ -64,12 +65,14 @@ struct MainView: View {
             CreateSheet(
                 playlist: {
                     showCreate = false
-                    newPlaylistName = ""
-                    namingPlaylist = true
+                    askPlaylistName()
                 },
                 album: {
+                    // The search tab's first page, its field focused; other tabs keep their pages.
                     showCreate = false
                     tab = .search
+                    stacks.popToRoot(.search)
+                    searchFocus += 1
                 })
         }
         .alert("Add to TG Library", isPresented: Binding(get: { requests.sendError != nil }, set: { if !$0 { requests.sendError = nil } })) {
@@ -80,10 +83,12 @@ struct MainView: View {
         .alert("New Playlist", isPresented: $namingPlaylist) {
             TextField("Name", text: $newPlaylistName)
             Button("Cancel", role: .cancel) {}
-            // ponytail: lands on the Library tab, not inside the new playlist; open it if that's missed
             Button("Create") {
-                library.createPlaylist(newPlaylistName)
-                tab = .library
+                guard let id = library.createPlaylist(newPlaylistName) else {
+                    return ToastCenter.shared.show(.failed, String(localized: "The playlist could not be saved."), newPlaylistName)
+                }
+                // Opens over the page it was made from, in this tab, its song picker up (see DockSpace).
+                PlaylistOpener.shared.request = .init(tab: tab, id: id)
             }
         }
         .ignoresSafeArea(.keyboard, edges: .bottom)
@@ -100,9 +105,18 @@ struct MainView: View {
         }
     }
 
+    private func askPlaylistName() {
+        newPlaylistName = ""
+        namingPlaylist = true
+    }
+
     /// Every tab keeps its own navigation history while another tab is showing.
     private func page<Content: View>(_ which: AppTab, @ViewBuilder content: () -> Content) -> some View {
-        NavigationStack { content().background(NavigationFinder { stacks.found($0, for: which) }) }
+        NavigationStack {
+            content()
+                .background(NavigationFinder { stacks.found($0, for: which) })
+        }
+        .environment(\.appTab, which)
             .opacity(tab == which ? 1 : 0)
             .allowsHitTesting(tab == which)
             .accessibilityHidden(tab != which)
@@ -184,8 +198,8 @@ struct CreateSheet: View {
                     .frame(width: 52, height: 52)
                     .background(Circle().fill(Color.fill))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(.system(size: 17, weight: .semibold)).foregroundColor(.fg)
-                    Text(subtitle).font(.system(size: 13)).foregroundColor(.fg2)
+                    Text(title).appFont(17, .semibold).foregroundColor(.fg)
+                    Text(subtitle).appFont(13).foregroundColor(.fg2)
                 }
                 Spacer(minLength: 0)
             }

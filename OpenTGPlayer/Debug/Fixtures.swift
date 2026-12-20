@@ -35,9 +35,58 @@ enum Fixtures {
 
     /// Linkin Park's "Numb" playing, for the mini player and Now Playing; `long`: the song whose names don't fit.
     static func stagePlayer(_ library: LibraryStore, long: Bool = false, playing: Bool = true) {
-        let songs = library.songs(in: .playlist(library.playlists.first?.id ?? 0))
+        let playlist = library.playlists.first
+        let songs = library.songs(in: .playlist(playlist?.id ?? 0))
         let start = songs.firstIndex { $0.title == (long ? longTitle : "Numb") } ?? 0
-        PlayerController.shared.stage(songs, at: start, playing: playing, time: 61)
+        PlayerController.shared.stage(songs, at: start, playing: playing, time: 61, from: playlist?.name)
+    }
+
+    /// Home's listening history: Road Trip last, Meteora most (three full listens), then Группа крови and Liked Songs.
+    private static func fillListens(_ db: SQLiteDB) {
+        let listens: [(String, Int64, Double)] = [
+            ("liked", 102, 1_765_000_100), ("album:tm_a2", 201, 1_765_000_200),
+            ("album:tm_a1", 101, 1_765_000_300), ("album:tm_a1", 103, 1_765_000_400), ("album:tm_a1", 104, 1_765_000_500),
+            ("playlist:1", 104, 1_765_000_600), ("playlist:1", 201, 1_765_000_700),
+        ]
+        for (collection, message, at) in listens {
+            db.run("INSERT INTO listens(chat_id, song_id, collection, at) VALUES(?, ?, ?, ?)", [chat, id(message), collection, at])
+        }
+    }
+
+    /// Examples for the Recommended shelf (no source exists yet; the reasons are made up for the layout).
+    static let recommendations: [HomeRecommendation] = [
+        HomeRecommendation(album: .init(id: 528_437_514, title: "Living Things", artist: "Linkin Park", artistId: 1, year: 2012,
+                                        count: 12, artwork: nil, link: nil),
+                           reason: "More from Linkin Park", tint: Color(red: 0.49, green: 0.56, blue: 0.67)),
+        HomeRecommendation(album: .init(id: 1_109_714_933, title: "In Rainbows", artist: "Radiohead", artistId: 2, year: 2007,
+                                        count: 10, artwork: nil, link: nil),
+                           reason: "If you like Группа крови", tint: Color(red: 0.93, green: 0.39, blue: 0.20)),
+        HomeRecommendation(album: .init(id: 1_440_765_580, title: "Mezzanine", artist: "Massive Attack", artistId: 3, year: 1998,
+                                        count: 11, artwork: nil, link: nil),
+                           reason: "In the spirit of your evenings", tint: Color(red: 0.69, green: 0.15, blue: 0.30)),
+        HomeRecommendation(album: .init(id: 617_154_241, title: "Random Access Memories", artist: "Daft Punk", artistId: 4, year: 2013,
+                                        count: 13, artwork: nil, link: nil),
+                           reason: "After Meteora", tint: Color(red: 0.86, green: 0.29, blue: 0.16)),
+    ]
+
+    /// Popular Now, pinned: what the chart would say.
+    static let charts: [Catalog.Album] = [
+        .init(id: 9_001, title: "Chart Album One", artist: "Some Band", artistId: 0, year: 2026, count: 10, artwork: nil, link: nil),
+        .init(id: 9_002, title: "Альбом с длинным названием из чарта", artist: "Группа", artistId: 0, year: 2026, count: 12,
+              artwork: nil, link: nil),
+        .init(id: 9_003, title: "Third", artist: "Someone Else", artistId: 0, year: 2025, count: 8, artwork: nil, link: nil),
+    ]
+
+    /// A catalog song you don't have, with a preview.
+    static let sampleTrack = Catalog.Track(id: 7_001, albumId: 7_000, title: "In the End", artist: "Linkin Park",
+                                           album: "Hybrid Theory", number: 8, disc: 1, duration: 216,
+                                           preview: URL(string: "https://example.invalid/in-the-end.m4a"), artwork: nil,
+                                           link: nil, year: 2000, sequence: 8)
+
+    /// The sample over Road Trip: Numb at 1:01 waits to come back.
+    static func stageSample(_ library: LibraryStore) {
+        stagePlayer(library)
+        PlayerController.shared.playSample(sampleTrack)
     }
 
     private static func fill(_ db: SQLiteDB) {
@@ -93,6 +142,7 @@ enum Fixtures {
                 db.run("INSERT INTO playlist_songs(playlist_id, song_id, position) VALUES(?, ?, ?)", [playlist, id(message), position])
             }
         }
+        fillListens(db)
     }
 
     private static func hex(_ value: UInt32) -> UIColor {

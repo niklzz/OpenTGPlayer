@@ -28,6 +28,89 @@ final class LibraryTests: XCTestCase {
         XCTAssertEqual(titles(library.songs(in: .liked)), [Fixtures.longTitle, "Группа крови", "Numb", "Don't Stay"])
     }
 
+    /// A second copy of Numb (104): a playlist topic holds the same recording (#tr_104) as its album.
+    private func databaseWithNumbTwice() -> String {
+        let path = Fixtures.database()
+        SQLiteDB(path: path).run("""
+        INSERT INTO songs(id, chat_id, message_id, title, artist, album, duration, file_name, mime, size, date, added_at, liked,
+            liked_at, track_uid)
+        SELECT ?, chat_id, 900, title, artist, album, duration, file_name, mime, size, date, added_at, liked, liked_at, track_uid
+        FROM songs WHERE message_id = 104
+        """, [Fixtures.id(900)])
+        return path
+    }
+
+    func testLikedJsonMarksEveryCopyInItsOrderAndAFresherTapStands() {
+        let path = databaseWithNumbTwice()
+        let library = LibraryStore(path: path, readAllNow: true)
+        let db = SQLiteDB(path: path)
+        db.run("INSERT INTO like_pending(uid, liked, at, sent) VALUES('tr_203', 1, 2000, 2000)")   // tapped after liked.json was written
+        db.run("INSERT INTO like_pending(uid, liked, at, sent) VALUES('tr_201', 0, 100, 100)")     // long before: liked.json has the last word
+        db.run("INSERT INTO like_pending(uid, liked, at, sent) VALUES('tr_202', 1, 50, 0)")        // never got out: stands, sent later
+        library.applyLiked((at: 1500, uids: ["tr_201", "tr_104"]), chatId: Fixtures.chat)
+        let reread = LibraryStore(path: path, readAllNow: true)
+        // Don't Stay and the long one were liked only on this phone: liked.json doesn't have them.
+        XCTAssertEqual(titles(reread.songs(in: .liked)), ["Звезда по имени Солнце", "Группа крови", "Numb", "Закрой за мной дверь, я ухожу"])
+        XCTAssertEqual(reread.songs(in: .liked)[2].id, Fixtures.id(104))   // the downloaded copy
+        XCTAssertEqual(reread.song(Fixtures.id(900))?.liked, true)
+        var left: [String] = []
+        db.query("SELECT uid FROM like_pending ORDER BY uid") { row in left.append(row.string(0) ?? "") }
+        XCTAssertEqual(left, ["tr_202", "tr_203"])
+    }
+
+    func testTapIsSentAsOneCommandAndEveryCopyFlips() async {
+        final class Sent { var texts: [String] = [] }
+        let sent = Sent()
+        let path = databaseWithNumbTwice()
+        SQLiteDB(path: path).run("UPDATE chats SET orders_topic = 7")
+        let library = LibraryStore(path: path, readAllNow: true)
+        let off = expectation(description: "unlike sent")
+        library.sendCommand = { _, topic, text in XCTAssertEqual(topic, 7); sent.texts.append(text); off.fulfill() }
+        library.toggleLike(Fixtures.id(104))   // Numb was liked: off on both copies, one command
+        await fulfillment(of: [off], timeout: 2)
+        XCTAssertEqual(sent.texts.count, 1)
+        XCTAssertTrue(sent.texts[0].hasPrefix("#tmtracklike\ntrack: tr_104\naction: remove\nat: "), sent.texts[0])
+        XCTAssertEqual(library.song(Fixtures.id(900))?.liked, false)
+        XCTAssertFalse(library.songs(in: .liked).map(\.title).contains("Numb"))
+        let failed = expectation(description: "like fails to send")
+        library.sendCommand = { _, _, _ in failed.fulfill(); throw URLError(.notConnectedToInternet) }
+        library.toggleLike(Fixtures.id(900))
+        await fulfillment(of: [failed], timeout: 2)
+        XCTAssertEqual(library.song(Fixtures.id(104))?.liked, true)   // the tap stands on the phone
+        library.sendCommand = { _, _, text in sent.texts.append(text) }
+        await library.sendTaps(olderThan: .infinity)                  // the next sync sends it
+        XCTAssertEqual(sent.texts.count, 2)
+        XCTAssertTrue(sent.texts[1].contains("track: tr_104\naction: add\n"), sent.texts[1])
+        await library.sendTaps(olderThan: .infinity)                  // and only once
+        XCTAssertEqual(sent.texts.count, 2)
+    }
+
+    @MainActor
+    func testSampleLikeIsKeptAndSentWithItsCatalogNames() async {
+        final class Sent { var texts: [String] = [] }
+        let sent = Sent()
+        let path = databaseWithNumbTwice()
+        let library = LibraryStore(path: path, readAllNow: true)
+        library.sendCommand = { _, _, text in sent.texts.append(text) }
+        let war = Catalog.Track(id: 1590025474, albumId: 777, title: "Война", artist: "Кино", album: "Группа крови", number: 3,
+                                disc: 1, duration: 248, preview: nil, artwork: nil, link: nil, year: 1988)
+        XCTAssertFalse(library.isLiked(war))
+        library.toggleLike(war)                                   // no server yet: kept, not sent
+        XCTAssertTrue(library.isLiked(war))
+        XCTAssertEqual(OwnedState.of(war, library: library, requests: RequestStore.shared), .requested(.queued))   // ⊕ → waiting
+        await library.sendTaps(olderThan: .infinity)
+        XCTAssertEqual(sent.texts, [])
+        SQLiteDB(path: path).run("UPDATE chats SET orders_topic = 7")
+        await library.sendTaps(olderThan: .infinity)
+        XCTAssertEqual(sent.texts.count, 1)
+        XCTAssertTrue(sent.texts[0].hasPrefix("#tmtracklike\ncatalog: 1590025474\nsong: Кино — Война\nalbum: Группа крови\nduration: 248\naction: add\nat: "),
+                      sent.texts[0])
+        XCTAssertTrue(LibraryStore(path: path, readAllNow: true).isLiked(war))   // survives a restart
+        library.toggleLike(war)
+        XCTAssertFalse(library.isLiked(war))
+        XCTAssertEqual(OwnedState.of(war, library: library, requests: RequestStore.shared), .missing)
+    }
+
     func testSearchIsCaseInsensitiveInCyrillicAndNeedsEveryWord() {
         let library = Fixtures.library()
         // The album's title is searched too: every song of "Группа крови" matches.

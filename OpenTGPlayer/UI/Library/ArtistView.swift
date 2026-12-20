@@ -26,11 +26,11 @@ struct ArtistView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 ArtistHero(name: name, url: photos.url(for: name) ?? mine.first?.coverURL ?? songs.first?.artworkURL,
-                           onPlay: songs.isEmpty ? nil : { player.play(songs) })
+                           onPlay: songs.isEmpty ? nil : { player.play(songs, from: name, collection: .artist(topicId)) })
 
                 Text([mine.isEmpty ? nil : String(localized: "\(mine.count) albums"), Format.songCount(songs.count)]
                         .compactMap { $0 }.joined(separator: " · "))
-                    .font(.system(size: 13))
+                    .appFont(13)
                     .foregroundColor(.fg2)
                     .padding(.horizontal, 20)
                     .padding(.top, 12)
@@ -41,7 +41,7 @@ struct ArtistView: View {
                     ArtistShelf(title: "In Your Library") {
                         ForEach(shelves.yours) { album in CatalogAlbumLink(album: album).frame(width: 150) }
                         ForEach(shelves.onlyMine) { album in
-                            NavigationLink { CollectionDetailView(collection: .album(album.id)) } label: { tile(album) }
+                            NavigationLink { AlbumRouteView(album: album) } label: { tile(album) }
                                 .buttonStyle(.plain)
                                 .contextMenu { albumMenu(album) }
                                 .frame(width: 150)
@@ -58,10 +58,10 @@ struct ArtistView: View {
 
                 if !songs.isEmpty {
                     HStack(alignment: .firstTextBaseline) {
-                        Text("Your Songs").font(.system(size: 22, weight: .bold)).foregroundColor(.fg)
+                        Text("Your Songs").appFont(22, .bold).foregroundColor(.fg)
                         Spacer()
-                        Button("Shuffle") { player.playShuffled(songs) }
-                            .font(.system(size: 15))
+                        Button("Shuffle") { player.playShuffled(songs, from: name, collection: .artist(topicId)) }
+                            .appFont(15)
                             .foregroundColor(.accent)
                     }
                     .padding(.horizontal, 20)
@@ -69,7 +69,7 @@ struct ArtistView: View {
                     .padding(.bottom, 6)
                     LazyVStack(spacing: 0) {
                         ForEach(Array(songs.prefix(10).enumerated()), id: \.element.id) { offset, song in
-                            Button { player.play(songs, startAt: offset) } label: {
+                            Button { player.play(songs, startAt: offset, from: name, collection: .artist(topicId)) } label: {
                                 SongRow(song: song, isCurrent: song.id == currentId,
                                         subtitle: song.album.isEmpty ? nil : song.album, divider: true)
                                     .padding(.horizontal, 20)
@@ -80,7 +80,7 @@ struct ArtistView: View {
                     }
                     if songs.count > 10 {
                         NavigationLink { CollectionDetailView(collection: .artist(topicId)) } label: {
-                            Text("All Songs (\(songs.count))").font(.system(size: 15)).foregroundColor(.accent)
+                            Text("All Songs (\(songs.count))").appFont(15).foregroundColor(.accent)
                         }
                         .buttonStyle(.plain)
                         .padding(.horizontal, 20)
@@ -99,7 +99,7 @@ struct ArtistView: View {
                 Menu {
                     let songs = library.songs(in: .artist(topicId))
                     if !songs.isEmpty {
-                        Button { player.playShuffled(songs) } label: { Label("Shuffle", systemImage: "shuffle") }
+                        Button { player.playShuffled(songs, from: library.artist(topicId)?.name) } label: { Label("Shuffle", systemImage: "shuffle") }
                         Divider()
                     }
                     Button(role: .destructive) { removing = true } label: { Label("Remove from Library…", systemImage: "trash") }
@@ -109,6 +109,7 @@ struct ArtistView: View {
                         .foregroundColor(.white)
                         .frame(width: 32, height: 32)
                         .background(Circle().fill(Color.black.opacity(0.35)))
+                        .tapTarget()
                 }
                 .accessibilityLabel("More")
             }
@@ -142,8 +143,10 @@ struct ArtistView: View {
     @ViewBuilder
     private func albumMenu(_ album: Album) -> some View {
         let tracks = library.songs(in: .album(album.id))
-        Button { player.play(tracks) } label: { Label("Play", systemImage: "play.fill") }
-        Button { player.playShuffled(tracks) } label: { Label("Shuffle", systemImage: "shuffle") }
+        Button { player.play(tracks, from: album.title) } label: { Label("Play", systemImage: "play.fill") }
+        Button { player.playShuffled(tracks, from: album.title) } label: { Label("Shuffle", systemImage: "shuffle") }
+        Button { player.playNext(tracks) } label: { Label("Play Next", systemImage: "text.insert") }
+        Button { player.playLast(tracks) } label: { Label("Play Last", systemImage: "text.append") }
         Button {
             tracks.filter { !$0.isDownloaded }.forEach { library.download($0.id) }
         } label: { Label("Download Album", systemImage: "arrow.down.circle") }
@@ -158,16 +161,16 @@ struct ArtistView: View {
                     if let state { AlbumBadge(state: state).padding(6) }
                 }
             Text(album.title)
-                .font(.system(size: 14, weight: .semibold))
+                .appFont(14, .semibold)
                 .foregroundColor(.fg)
                 .lineLimit(1)
                 .padding(.top, 7)
             if let state, let caption = state.caption {
-                Text(caption).font(.system(size: 12)).foregroundColor(state.captionColor).lineLimit(1)
+                Text(caption).appFont(12).foregroundColor(state.captionColor).lineLimit(1)
             } else {
                 Text([album.kind == "album" ? nil : album.kind.capitalized, album.year.map(String.init)]
                         .compactMap { $0 }.joined(separator: " · "))
-                    .font(.system(size: 12))
+                    .appFont(12)
                     .foregroundColor(Color.fg2)
                     .lineLimit(1)
             }
@@ -208,7 +211,7 @@ struct ArtistShelf<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text(title)
-                .font(.system(size: 22, weight: .bold))
+                .appFont(22, .bold)
                 .foregroundColor(.fg)
                 .padding(.horizontal, 20)
                 .padding(.top, 22)
@@ -237,7 +240,7 @@ struct AlbumShelf: View {
             HStack {
                 NavigationLink { ArtistAlbumsPage(title: title, albums: albums, artistName: artistName, fans: fans) } label: {
                     HStack(spacing: 5) {
-                        Text(title).font(.system(size: 22, weight: .bold)).foregroundColor(.fg)
+                        Text(title).appFont(22, .bold).foregroundColor(.fg)
                         Image(systemName: "chevron.right").font(.system(size: 15, weight: .semibold)).foregroundColor(.fg2)
                     }
                 }
@@ -249,6 +252,7 @@ struct AlbumShelf: View {
                         .foregroundColor(.accent)
                         .frame(width: 30, height: 30)
                         .background(Circle().fill(Color.fill))
+                        .tapTarget()
                 }
             }
             .padding(.horizontal, 20)
@@ -277,8 +281,8 @@ struct ArtistAlbumsPage: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                Text(title).font(.system(size: 30, weight: .bold)).foregroundColor(.fg).padding(.top, 4)
-                Text(verbatim: "\(artistName) · \(albums.count)").font(.system(size: 13)).foregroundColor(.fg2).padding(.bottom, 14)
+                Text(title).appFont(30, .bold).foregroundColor(.fg).padding(.top, 4)
+                Text(verbatim: "\(artistName) · \(albums.count)").appFont(13).foregroundColor(.fg2).padding(.bottom, 14)
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible())], alignment: .leading, spacing: 18) {
                     ForEach(sort.sorted(albums, ascending: ascending, fans: fans)) { CatalogAlbumLink(album: $0) }
                 }
@@ -407,7 +411,7 @@ struct ArtistHero: View {
                 .overlay(alignment: .bottom) {
                     HStack(alignment: .bottom, spacing: 12) {
                         Text(name)
-                            .font(.system(size: 34, weight: .bold))
+                            .appFont(34, .bold)
                             .foregroundColor(.white)
                             .lineLimit(2)
                         Spacer(minLength: 0)
@@ -449,7 +453,7 @@ struct PopularTracks: View {
         VStack(alignment: .leading, spacing: 0) {
             if !tracks.isEmpty {
                 Text("Popular")
-                    .font(.system(size: 22, weight: .bold))
+                    .appFont(22, .bold)
                     .foregroundColor(.fg)
                     .padding(.horizontal, 20)
                     .padding(.top, 22)

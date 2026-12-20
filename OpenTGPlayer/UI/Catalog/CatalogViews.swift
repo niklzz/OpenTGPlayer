@@ -8,20 +8,20 @@ enum OwnedState: Equatable {
     case missing
 
     @MainActor static func of(_ track: Catalog.Track, library: LibraryStore, requests: RequestStore) -> OwnedState {
+        if let song = library.song(of: track) { return song.isDownloaded ? .downloaded(song) : .inLibrary(song) }
         if track.id < 0 {   // a Deezer song (Deezer.Track.catalogTrack): no iTunes ids, so by names
-            if let song = library.librarySong(title: track.title, artist: track.artist, duration: track.duration) {
-                return song.isDownloaded ? .downloaded(song) : .inLibrary(song)
-            }
             let request = requests.requests.first { $0.itunesTrack != nil && CatalogMatch.key($0.title) == CatalogMatch.key(track.title)
                 && CatalogMatch.key($0.subtitle).contains(CatalogMatch.key(track.artist)) }
             if let request, request.status != .done { return .requested(request.status) }
-            return .missing
+            return library.likedCatalogTracks.contains(track.id) ? .requested(.queued) : .missing
         }
-        if let song = library.ownedSong(track) { return song.isDownloaded ? .downloaded(song) : .inLibrary(song) }
         if let request = requests.latest(album: track.albumId, track: track.id) ?? requests.latest(album: track.albumId),
            request.status != .done {
             return .requested(request.status)
         }
+        if requests.isSending(album: track.albumId, track: track.id) { return .requested(.sending) }
+        // ♥ on it as a sample: the helper brings it in already liked (docs/mockups/sample-like.html)
+        if library.likedCatalogTracks.contains(track.id) { return .requested(.queued) }
         return .missing
     }
 
@@ -54,44 +54,57 @@ struct TGCloud: View {
 
 /// Where an album stands, shown on its cover (docs/mockups/library-badges.html): white is Telegram,
 /// the accent is the phone; a filled circle means all of it, a ring around the icon how much of it.
+/// `of == 0`: the release size isn't known, so captions show the count without a denominator.
 enum AlbumState: Equatable {
     case waiting, failed
     case adding(have: Int, of: Int)   // of = 0: the album's length isn't known
     case inTG(have: Int, of: Int)
     case onPhone(have: Int, of: Int)
 
-    /// `total` is the album's length when the catalog knows it; without it, what the storage has counts as whole.
+    /// Counts come from LibraryStore.albumCounts — the same base as the album page. `total` is the album's
+    /// length when the catalog knows it; nil: the request total or a remembered catalog count is used.
     /// nil: no badge (not yours and not asked for).
     @MainActor static func of(_ album: Album?, itunesId: Int64? = nil, total: Int? = nil,
                               library: LibraryStore, requests: RequestStore) -> AlbumState? {
-        let songs = album.map { library.songs(in: .album($0.id)) } ?? []
-        let request = (itunesId ?? album?.itunesId).flatMap { requests.latest(album: $0) }
-        let known = (total ?? 0) > 0 ? total! : request?.total ?? 0   // the album's length, 0 when unknown
-        let total = max(known, songs.count)
+        let catalogId = itunesId ?? album?.itunesId
+        let request = catalogId.flatMap { requests.latest(album: $0) }
+        let known = (total ?? 0) > 0 ? total! : request?.total ?? catalogId.flatMap { Catalog.cachedCount(id: $0) } ?? 0
+        let counts: AlbumCounts
+        if let album {
+            counts = library.albumCounts(album: album, total: known > 0 ? known : nil)
+        } else {
+            counts = AlbumCounts(total: known, inTG: 0, onPhone: 0)
+        }
+        let release = counts.total > 0 ? max(counts.total, counts.inTG) : 0
+        let complete = release > 0 && counts.inTG >= release
+        if let catalogId, requests.isSending(album: catalogId), !complete {
+            return .waiting
+        }
         if let request {
             switch request.status {
-            case .sending, .queued: return .waiting
-            case .working: return .adding(have: songs.count, of: known > 0 ? total : 0)
-            case .failed where songs.isEmpty || songs.count < total: return .failed
+            case .sending, .queued: return complete ? nil : .waiting
+            case .working: return complete ? nil : .adding(have: counts.inTG, of: release)
+            case .failed where counts.inTG == 0 || (release > 0 && counts.inTG < release):
+                return .failed
             default: break
             }
         }
-        guard !songs.isEmpty else { return nil }
-        let downloaded = songs.filter(\.isDownloaded).count
-        if downloaded > 0 || songs.contains(where: { library.downloading.contains($0.id) }) {
-            return .onPhone(have: downloaded, of: total)
+        guard counts.inTG > 0 else { return nil }
+        let downloading = album.map { library.songs(in: .album($0.id)).contains { library.downloading.contains($0.id) } } ?? false
+        if counts.onPhone > 0 || downloading {
+            return .onPhone(have: counts.onPhone, of: release)
         }
-        return .inTG(have: songs.count, of: total)
+        return .inTG(have: counts.inTG, of: release)
     }
 
-    /// The line under the tile, when the state needs one.
+    /// The line under the tile, when the state needs one. How much is in TG or on the phone is the badge's ring
+    /// alone, no words (the user, 2026-12-20).
     var caption: String? {
         switch self {
         case .waiting: return String(localized: "Waiting for server")
         case .adding(let have, let of): return of > have ? String(localized: "Adding to TG… \(have)/\(of)") : String(localized: "Adding to TG…")
         case .failed: return String(localized: "Couldn't add · Retry")
-        case .inTG(let have, let of): return have < of ? String(localized: "\(have)/\(of) in TG") : nil
-        case .onPhone(let have, let of): return have < of ? String(localized: "\(have)/\(of) downloaded") : nil
+        case .inTG, .onPhone: return nil
         }
     }
 
@@ -113,17 +126,23 @@ struct AlbumBadge: View {
     var body: some View {
         ZStack {
             switch state {
-            case .inTG(let have, let of) where have >= of:
+            case .inTG(let have, let of) where of > 0 && have >= of:
                 Circle().fill(Color.white)
                 TGCloud(size: size * 0.55, filled: true, ink: .white).foregroundColor(.black)
-            case .inTG(let have, let of):
-                ring(Double(have) / Double(max(of, 1)), .white)
+            case .inTG(let have, let of) where of > 0:
+                ring(Double(have) / Double(of), .white)
                 TGCloud(size: size * 0.5, filled: true).foregroundColor(.white)
-            case .onPhone(let have, let of) where have >= of:
+            case .inTG:
+                Circle().fill(Color.black.opacity(0.65))
+                TGCloud(size: size * 0.5, filled: true).foregroundColor(.white)
+            case .onPhone(let have, let of) where of > 0 && have >= of:
                 Circle().fill(Color.accent)
                 Image(systemName: "arrow.down").font(.system(size: size * 0.5, weight: .bold)).foregroundColor(.white)
-            case .onPhone(let have, let of):
-                ring(Double(have) / Double(max(of, 1)), .accent)
+            case .onPhone(let have, let of) where of > 0:
+                ring(Double(have) / Double(of), .accent)
+                Image(systemName: "arrow.down").font(.system(size: size * 0.42, weight: .bold)).foregroundColor(.accent)
+            case .onPhone:
+                Circle().fill(Color.black.opacity(0.65))
                 Image(systemName: "arrow.down").font(.system(size: size * 0.42, weight: .bold)).foregroundColor(.accent)
             case .adding(let have, let of) where of > 0 && have > 0:
                 ring(Double(have) / Double(of), .white)
@@ -166,8 +185,12 @@ struct AlbumBadge: View {
         case .waiting: return "Waiting for your server"
         case .adding: return "Adding to TG Library"
         case .failed: return "Couldn't add to TG Library"
-        case .inTG(let have, let of): return have < of ? "\(have) of \(of) in TG Library" : "In TG Library"
-        case .onPhone(let have, let of): return have < of ? "\(have) of \(of) downloaded" : "Downloaded"
+        case .inTG(let have, let of):
+            if of > 0 { return have < of ? "\(have) of \(of) in TG Library" : "In TG Library" }
+            return "\(have) in TG Library"
+        case .onPhone(let have, let of):
+            if of > 0 { return have < of ? "\(have) of \(of) downloaded" : "Downloaded" }
+            return "\(have) downloaded"
         }
     }
 }
@@ -209,12 +232,14 @@ struct CatalogTrackRow: View {
     var showArtwork = true
     var popular = false                          // ⚡ left of the number, as on a library album page
     var onPlay: ((Song) -> Void)? = nil          // an album page plays on through the album; alone, just the song
+    var onPlaySample: ((Catalog.Track) -> Void)? = nil   // the same for a song you don't have: its sample in the album's queue
     var onAddToPlaylist: ((Song) -> Void)? = nil // with it, a song you have gets its usual menu
 
     @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var player: PlayerController
     @ObservedObject private var requests = RequestStore.shared
     @State private var asking = false
+    @State private var albumFailed = false
 
     var body: some View {
         let state = OwnedState.of(track, library: library, requests: requests)
@@ -222,7 +247,7 @@ struct CatalogTrackRow: View {
             Button { tap(state) } label: {
                 HStack(spacing: 12) {
                     if let number {
-                        Text("\(number)").font(.system(size: 15)).foregroundColor(.secondaryText).frame(width: 26)
+                        Text("\(number)").appFont(15).foregroundColor(.secondaryText).frame(width: 26)
                             .overlay(alignment: .leading) {
                                 if popular {
                                     Image(systemName: "bolt.fill")
@@ -237,34 +262,47 @@ struct CatalogTrackRow: View {
                         ArtworkView(url: track.artwork, size: 48, corner: 6)
                     }
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(track.title).font(.system(size: 16)).foregroundColor(isCurrent(state) ? .accent : .fg).lineLimit(1)
+                        Text(track.title).appFont(16).foregroundColor(isCurrent(state) ? .accent : .fg).lineLimit(1)
                         Text("\(track.artist) · \(Format.time(Double(track.duration)))")
-                            .font(.system(size: 13)).foregroundColor(.secondaryText).lineLimit(1)
+                            .appFont(13).foregroundColor(.secondaryText).lineLimit(1)
                     }
                     Spacer(minLength: 4)
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            Button { badgeTapped(state) } label: {
-                if case .inLibrary(let song) = state, library.downloading.contains(song.id) {
-                    ProgressView().scaleEffect(0.75).frame(width: 30, height: 30).accessibilityLabel("Downloading")
-                } else {
-                    StateBadge(state: state)
+            HStack(spacing: 8) {
+                if state.song == nil, track.preview != nil {
+                    Text(String(localized: "30 s"))
+                        .appFont(11, .semibold)
+                        .foregroundColor(.fg2)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(Color.fill))
+                        .accessibilityLabel("30 second preview")
+                }
+                if library.storage != nil {   // docs/mockups/album-track-like.html
+                    HeartButton(liked: library.isLiked(track)) { library.toggleLike(track) }
+                }
+                if !(library.storage == nil && state == .missing) {
+                    Button { badgeTapped(state) } label: {
+                        if case .inLibrary(let song) = state, library.downloading.contains(song.id) {
+                            ProgressView().scaleEffect(0.75).frame(width: 30, height: 30).accessibilityLabel("Downloading")
+                        } else {
+                            StateBadge(state: state)
+                        }
+                    }
+                    .buttonStyle(.plain)
                 }
             }
-            .buttonStyle(.plain)
         }
         .confirmationDialog("Add “\(track.title)” to TG Library", isPresented: $asking, titleVisibility: .visible) {
             Button("Only This Song") { requests.request(track: track) }
-            Button("The Whole Album") {
-                Task {
-                    if let (album, _) = try? await Catalog.album(track.albumId) { requests.request(album: album) }
-                }
-            }
+            Button("The Whole Album") { wholeAlbum() }
         } message: {
             Text("Your server gets it into your library.")
         }
+        .albumLookupFailedAlert($albumFailed) { wholeAlbum() }
         .contextMenu {
             if let onAddToPlaylist, let song = state.song {
                 SongMenuItems(song: song, onAddToPlaylist: onAddToPlaylist)
@@ -275,7 +313,11 @@ struct CatalogTrackRow: View {
     private func tap(_ state: OwnedState) {
         switch state {
         case .downloaded(let song), .inLibrary(let song): play(song)
-        default: player.playSample(track)
+        default:
+            // No preview URL: the row only offers the request (the badge); tap doesn't play anything.
+            guard track.preview != nil else { return }
+            if player.current?.sample?.id == track.id { return player.togglePlay() }
+            if let onPlaySample { onPlaySample(track) } else { player.playSample(track) }
         }
     }
 
@@ -297,131 +339,270 @@ struct CatalogTrackRow: View {
         default: break
         }
     }
+
+    /// Asks the server for the whole album; iTunes not returning it never turns into a song request.
+    private func wholeAlbum() {
+        Task {
+            if !(await requests.requestAlbum(itunesId: track.albumId)) { albumFailed = true }
+        }
+    }
 }
 
-/// A catalog album (v2 prototype): cover, title, a card saying where it stands with its one action, then its songs
-/// with their state and previews.
+/// One album page for the catalog and the library: cover, title, artist, the TG / iPhone counters and actions,
+/// then the whole catalog tracklist with per-track TG / iPhone state. The tracklist comes from the catalog
+/// or its saved copy; with no connection and no saved copy the library's own tracks are shown with a note.
 struct CatalogAlbumView: View {
     let album: Catalog.Album
+    var libraryAlbumKey: String? = nil   // the library card this was opened from, when known
+    var offline = false                  // from the Library's Downloaded filter: Play takes only what's on the phone
+    var loadAlbum: (Int64) async throws -> (album: Catalog.Album, tracks: [Catalog.Track], fromCache: Bool) = Catalog.albumForViewing
 
     @EnvironmentObject private var library: LibraryStore
     @ObservedObject private var requests = RequestStore.shared
     @EnvironmentObject private var player: PlayerController
+    @Environment(\.dismiss) private var dismiss
+    @State private var loadedAlbum: Catalog.Album?
     @State private var tracks: [Catalog.Track] = []
     @State private var loading = true
+    @State private var catalogFailed = false
+    @State private var fromCache = false
+    @State private var loadAttempt = 0
     @State private var playlistTarget: Song?
 
+    /// Fresh metadata when the catalog answered; the passed-in album until then (it may be partial).
+    private var full: Catalog.Album {
+        if let loadedAlbum { return loadedAlbum }
+        if tracks.isEmpty { return album }
+        return Catalog.Album(id: album.id, title: album.title, artist: album.artist, artistId: album.artistId,
+                             year: album.year, count: tracks.count, artwork: album.artwork, link: album.link)
+    }
+
+    /// The library card for this release: the one it was opened from, the card carrying its iTunes id,
+    /// else the one card whose tracks are linked to this album's tracks in links.json (never a name match).
+    private var card: Album? {
+        if let key = libraryAlbumKey, let hinted = library.album(key), hinted.itunesId == nil || hinted.itunesId == full.id {
+            return hinted
+        }
+        if let owned = library.ownedAlbum(full) { return owned }
+        guard !tracks.isEmpty else { return nil }
+        let keys = Set(tracks.compactMap { library.ownedSong($0)?.albumKey })
+        guard keys.count == 1, let key = keys.first, let linked = library.album(key) else { return nil }
+        return linked.itunesId == nil || linked.itunesId == full.id ? linked : nil
+    }
+
+    private var counts: AlbumCounts {
+        if !tracks.isEmpty { return library.albumCounts(tracks: tracks) }
+        let total = full.count > 0 ? full.count : (Catalog.cachedCount(id: full.id) ?? 0)
+        if let card { return library.albumCounts(album: card, total: total > 0 ? total : nil) }
+        return AlbumCounts(total: total, inTG: 0, onPhone: 0)
+    }
+
+    /// The whole album in its order for the player: your songs in full, the others as their 30-second samples
+    /// (none: left out), so Next and Previous go through the album as listed.
+    private var albumQueue: [Song] {
+        var seen = Set<String>()
+        return tracks.compactMap { track in
+            if let song = library.song(of: track) { return seen.insert(song.id).inserted ? song : nil }
+            return track.preview == nil ? nil : Song(sample: track)
+        }
+    }
+
+    /// Library songs for the loaded catalog tracks, in the album's order, one per recording.
+    private var ownedSongs: [Song] {
+        var seen = Set<String>()
+        var list: [Song] = []
+        for track in tracks {
+            guard let song = library.ownedSong(track), seen.insert(song.id).inserted else { continue }
+            list.append(song)
+        }
+        return list
+    }
+
     var body: some View {
-        // The chart doesn't give the album's length; its songs do.
-        let full = tracks.isEmpty ? album : Catalog.Album(id: album.id, title: album.title, artist: album.artist, artistId: album.artistId,
-                                                          year: album.year, count: tracks.count, artwork: album.artwork, link: album.link)
-        let status = CatalogAlbumStatus.of(full, library: library, requests: requests)
+        let full = self.full
+        let card = self.card
+        let owned = ownedSongs
+        let preview = tracks.first { $0.preview != nil }
+        let hot = card?.hot ?? []
         ScrollView {
             VStack(spacing: 0) {
-                ArtworkView(url: album.artwork, size: 240, corner: 10, small: false)
+                ArtworkView(url: full.artwork, size: 240, corner: 10, small: false)
                     .shadow(color: .black.opacity(0.28), radius: 20, y: 14)
                     .padding(.top, 10)
-                Text(album.title).font(.system(size: 22, weight: .bold)).foregroundColor(.fg)
+                Text(full.title).appFont(22, .bold).foregroundColor(.fg)
                     .multilineTextAlignment(.center).padding(.top, 18)
-                Text(album.artist).font(.system(size: 20)).foregroundColor(.accent).padding(.top, 2)
-                Text([String(localized: "Album"), album.year.map(String.init), tracks.isEmpty ? nil : Format.songCount(tracks.count)]
-                        .compactMap { $0 }.joined(separator: " · "))
-                    .font(.system(size: 13)).foregroundColor(.fg2).padding(.top, 4)
-                let mine = library.ownedAlbum(full).map { library.songs(in: .album($0.id)) } ?? []
-                AlbumActionsBar(album: library.ownedAlbum(full), catalog: full, songs: mine,
-                                onPlay: tracks.first.map { first in { player.playSample(first) } })
+                Text(full.artist).appFont(20).foregroundColor(.accent).padding(.top, 2)
+                Text([kindLabel(full.kind), full.year.map(String.init),
+                      tracks.isEmpty ? nil : Format.songCount(tracks.count)].compactMap { $0 }.joined(separator: " · "))
+                    .appFont(13).foregroundColor(.fg2).padding(.top, 4)
+                AlbumActionsBar(album: card, catalog: full, songs: offline ? owned.filter(\.isDownloaded) : owned,
+                                allSongs: card.map { library.songs(in: .album($0.id)) } ?? [],
+                                tracks: tracks.isEmpty ? nil : tracks,
+                                onPlay: preview.map { track in { player.playSample(track) } },
+                                onRemoved: { dismiss() })
                     .padding(.top, 16)
-                statusNote(status).padding(.top, 10)
-            }
-            .padding(.horizontal, 20)
-            if loading { ProgressView().padding(30) }
-            let owned = tracks.compactMap { library.ownedSong($0) }   // what plays, in the album's order
-            let hot = library.ownedAlbum(full)?.hot ?? []
-            LazyVStack(spacing: 0) {
-                ForEach(tracks) { track in
-                    CatalogTrackRow(track: track, number: track.sequence, showArtwork: false,
-                                    popular: track.sequence.map(hot.contains) ?? false,
-                                    onPlay: { song in player.play(owned, startAt: owned.firstIndex { $0.id == song.id } ?? 0) },
-                                    onAddToPlaylist: { playlistTarget = $0 })
-                        .padding(.horizontal, 20)
-                        .padding(.vertical, 6)
+                if offline {
+                    OfflineSubsetNote(onPhone: counts.onPhone, total: counts.total).padding(.top, 12)
+                }
+                if library.storage == nil {
+                    noteBlock(title: String(localized: "Telegram isn't connected"),
+                              detail: String(localized: "Connect Telegram in Account to get your library and request music."))
+                        .padding(.top, 12)
+                }
+                if loading { ProgressView().padding(30) }
+                if catalogFailed || fromCache {
+                    offlineNote(hasTracks: !tracks.isEmpty, hasCard: card != nil)
+                        .padding(.top, 12)
                 }
             }
-            .padding(.top, 10)
+            .padding(.horizontal, 20)
+            if !tracks.isEmpty {
+                LazyVStack(spacing: 0) {
+                    ForEach(tracks) { track in
+                        CatalogTrackRow(track: track, number: track.sequence, showArtwork: false,
+                                        popular: track.sequence.map(hot.contains) ?? false,
+                                        onPlay: { song in
+                                            let queue = albumQueue
+                                            player.play(queue, startAt: queue.firstIndex { $0.id == song.id } ?? 0, from: album.title)
+                                        },
+                                        onPlaySample: { sample in
+                                            let queue = albumQueue
+                                            player.play(queue, startAt: queue.firstIndex { $0.sample?.id == sample.id } ?? 0, from: album.title)
+                                        },
+                                        onAddToPlaylist: { playlistTarget = $0 })
+                            .padding(.horizontal, 20)
+                            .padding(.vertical, 6)
+                    }
+                }
+                .padding(.top, 10)
+            } else if catalogFailed, let card {
+                libraryTracks(card)
+            }
         }
         .background(Color.bg)
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .dockSpace()
         .sheet(item: $playlistTarget) { AddToPlaylistSheet(songs: [$0]) }
-        .task {
-            if let loaded = try? await Catalog.album(album.id) { tracks = loaded.1 }
-            loading = false
-        }
+        .task(id: "\(album.id)#\(loadAttempt)") { await load() }
     }
 
-    /// One line under the buttons saying where the album stands; nothing once it's yours.
-    @ViewBuilder
-    private func statusNote(_ status: CatalogAlbumStatus) -> some View {
-        let note: (title: String, detail: String)? = {
-            switch status {
-            case .none: return (String(localized: "Not in your library"),
-                                String(localized: "Your home server fetches the album; in a few minutes it shows up here."))
-            case .partial(let have, let of): return (String(localized: "\(have) of \(of) in your library"),
-                                                     String(localized: "Your server can fetch the missing songs."))
-            case .waiting: return (String(localized: "The request is waiting"), String(localized: "Your server takes it on soon."))
-            case .adding(let part): return (part.map { String(localized: "Downloading · \(Int($0 * 100)) %") } ?? String(localized: "Downloading…"),
-                                            String(localized: "You can leave this screen: it shows up in your library when it's ready."))
-            case .failed: return (String(localized: "Didn't work"), String(localized: "Your server couldn't find a source. Try again later."))
-            case .inLibrary: return nil
-            }
-        }()
-        if let note {
+    private func load() async {
+        loading = true
+        catalogFailed = false
+        do {
+            let result = try await loadAlbum(album.id)
+            guard !Task.isCancelled else { return }
+            loadedAlbum = result.album
+            tracks = result.tracks
+            fromCache = result.fromCache
+        } catch {
+            guard !Task.isCancelled else { return }
+            catalogFailed = true
+            fromCache = false
+        }
+        loading = false
+    }
+
+    private func kindLabel(_ kind: String) -> String {
+        kind == "single" ? String(localized: "Single") : kind == "ep" ? "EP" : String(localized: "Album")
+    }
+
+    private func noteBlock(title: String, detail: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(verbatim: title).appFont(14, .semibold).foregroundColor(.fg)
+            Text(verbatim: detail).appFont(13).foregroundColor(.fg2).fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func offlineNote(hasTracks: Bool, hasCard: Bool) -> some View {
+        HStack(alignment: .top, spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(note.title).font(.system(size: 14, weight: .semibold)).foregroundColor(status == .failed ? .red : .fg)
-                Text(note.detail).font(.system(size: 13)).foregroundColor(.fg2).fixedSize(horizontal: false, vertical: true)
+                Text("Catalog is unavailable").appFont(14, .semibold).foregroundColor(.fg)
+                Text(hasTracks
+                     ? String(localized: "Showing the saved tracklist; tracks in your library still play.")
+                     : (hasCard ? String(localized: "Showing tracks in your library. Reconnect to see the whole album.")
+                                : String(localized: "Check the connection and try again.")))
+                    .appFont(13).foregroundColor(.fg2).fixedSize(horizontal: false, vertical: true)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            Spacer(minLength: 4)
+            Button("Retry") { loadAttempt += 1 }
+                .appFont(14, .semibold)
+                .foregroundColor(.accent)
         }
     }
 
-    private func statusCard(_ album: Catalog.Album, _ status: CatalogAlbumStatus) -> some View {
-        let (title, detail, color): (String, String, Color) = {
-            switch status {
-            case .none: return (String(localized: "Not in your library"),
-                                String(localized: "Your home server fetches the album; in a few minutes it shows up here."), .fg)
-            case .partial(let have, let of): return (String(localized: "\(have) of \(of) in your library"),
-                                                     String(localized: "Your server can fetch the missing songs."), .fg)
-            case .waiting: return (String(localized: "The request is waiting"), String(localized: "Your server takes it on soon."), .fg)
-            case .adding(let part): return (part.map { String(localized: "Downloading · \(Int($0 * 100)) %") } ?? String(localized: "Downloading…"),
-                                            String(localized: "You can leave this screen: it shows up in your library when it's ready."), .accent)
-            case .failed: return (String(localized: "Didn't work"), String(localized: "Your server couldn't find a source. Try again later."), .red)
-            case .inLibrary: return (String(localized: "In your library"), String(localized: "The album is ready to play."), .accent)
-            }
-        }()
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 10) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(.system(size: 15, weight: .semibold)).foregroundColor(color)
-                    Text(detail).font(.system(size: 13)).foregroundColor(.fg2).fixedSize(horizontal: false, vertical: true)
+    /// Offline without a saved tracklist: the library's own tracks of this album stay usable.
+    @ViewBuilder
+    private func libraryTracks(_ card: Album) -> some View {
+        let songs = library.songs(in: .album(card.id))
+        let currentId = player.current?.id
+        LazyVStack(spacing: 0) {
+            ForEach(Array(songs.enumerated()), id: \.element.id) { offset, song in
+                Button { player.play(songs, startAt: offset, from: card.title) } label: {
+                    let number = song.trackNo > 0 ? song.trackNo : offset + 1
+                    SongRow(song: song, isCurrent: song.id == currentId, showArtwork: false,
+                            number: number, popular: card.hot.contains(number), divider: true)
+                        .padding(.horizontal, 20)
                 }
-                Spacer(minLength: 4)
-                if status == .inLibrary, let mine = library.ownedAlbum(album) {
-                    NavigationLink { CollectionDetailView(collection: .album(mine.id)) } label: {
-                        Text("Open").font(.system(size: 14, weight: .semibold)).foregroundColor(.accent)
-                            .padding(.horizontal, 14).frame(height: 34).background(Capsule().fill(Color.fill))
-                    }
-                    .buttonStyle(.plain)
-                } else {
-                    AlbumActionButton(album: album, large: true).disabled(tracks.isEmpty && loading)
-                }
-            }
-            if case .adding(let part?) = status {
-                ProgressBar(value: part, height: 4)
+                .buttonStyle(.plain)
+                .contextMenu { SongMenuItems(song: song, onAddToPlaylist: { playlistTarget = $0 }) }
             }
         }
-        .padding(14)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.bg2))
+        .padding(.top, 10)
+    }
+}
+
+/// The one place a library album opens from (Home, Library, Search, artist, player links): the catalog
+/// album page when the catalog knows the release — by the card's iTunes id, else by exact name as a
+/// candidate only (never proof of ownership; editions stay apart) — and the library's own page when it
+/// doesn't. Offline the library page still opens and says the catalog is unavailable.
+struct AlbumRouteView: View {
+    let album: Album
+    var offline = false
+
+    @EnvironmentObject private var library: LibraryStore
+    @State private var route: Route = .resolving
+
+    private enum Route: Equatable {
+        case resolving
+        case catalog(Catalog.Album)
+        case library(catalogUnavailable: Bool)
+    }
+
+    var body: some View {
+        Group {
+            switch route {
+            case .resolving:
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.bg)
+            case .catalog(let catalog):
+                CatalogAlbumView(album: catalog, libraryAlbumKey: album.id, offline: offline)
+            case .library(let unavailable):
+                CollectionDetailView(collection: .album(album.id), catalogUnavailable: unavailable, offline: offline)
+            }
+        }
+        .task(id: album.id) { await resolve() }
+    }
+
+    private func resolve() async {
+        let artist = library.artist(album.topicId)?.name ?? ""
+        if let itunes = album.itunesId {
+            // The catalog page itself reads the fresh album and falls back to the saved tracklist / library.
+            route = .catalog(Catalog.Album(id: itunes, title: album.title, artist: artist, artistId: 0,
+                                           year: album.year, count: Catalog.cachedCount(id: itunes) ?? 0,
+                                           artwork: album.coverURL, link: nil))
+            return
+        }
+        do {
+            if let candidate = try await Catalog.findAlbum(title: album.title, artist: artist) {
+                route = .catalog(candidate)
+            } else {
+                route = .library(catalogUnavailable: false)
+            }
+        } catch {
+            route = .library(catalogUnavailable: true)
+        }
     }
 }
 
@@ -457,10 +638,10 @@ struct MatchedAlbumView: View {
             } else {
                 VStack(spacing: 10) {
                     ArtworkView(url: album.cover, size: 200, corner: 10, small: false)
-                    Text(album.title).font(.system(size: 20, weight: .bold)).foregroundColor(.fg)
-                    Text(album.artist).font(.system(size: 17)).foregroundColor(.accent)
+                    Text(album.title).appFont(20, .bold).foregroundColor(.fg)
+                    Text(album.artist).appFont(17).foregroundColor(.accent)
                     Text("This album isn't in the iTunes catalog, so your server can't be asked for it.")
-                        .font(.system(size: 14)).foregroundColor(.fg2).multilineTextAlignment(.center).padding(.top, 6)
+                        .appFont(14).foregroundColor(.fg2).multilineTextAlignment(.center).padding(.top, 6)
                 }
                 .padding(30)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -487,9 +668,9 @@ struct CatalogAlbumCard: View {
             }
             .buttonStyle(.plain)
             VStack(alignment: .leading, spacing: 1) {
-                Text(album.shortTitle).font(.system(size: 14, weight: .semibold)).foregroundColor(.fg)
+                Text(album.shortTitle).appFont(14, .semibold).foregroundColor(.fg)
                 Text([album.artist, album.year.map(String.init)].compactMap { $0 }.joined(separator: " · "))
-                    .font(.system(size: 13)).foregroundColor(.fg2)
+                    .appFont(13).foregroundColor(.fg2)
             }
             .lineLimit(1)
             AlbumActionButton(album: album)
@@ -512,9 +693,9 @@ struct CatalogAlbumRow: View {
                 HStack(spacing: 12) {
                     ArtworkView(url: album.artwork, size: 56, corner: 6)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(album.shortTitle).font(.system(size: 16)).foregroundColor(.fg).lineLimit(1)
+                        Text(album.shortTitle).appFont(16).foregroundColor(.fg).lineLimit(1)
                         Text([album.artist, album.year.map(String.init), status.note].compactMap { $0 }.joined(separator: " · "))
-                            .font(.system(size: 13)).foregroundColor(.fg2).lineLimit(1)
+                            .appFont(13).foregroundColor(.fg2).lineLimit(1)
                         if case .adding(let part?) = status { ProgressBar(value: part).padding(.top, 4) }
                     }
                     Spacer(minLength: 4)
@@ -547,7 +728,7 @@ struct CatalogArtistView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 ArtistHero(name: name, url: photo ?? photos.url(for: name))
-                Text("Not in your library").font(.system(size: 13)).foregroundColor(.fg2)
+                Text("Not in your library").appFont(13).foregroundColor(.fg2)
                     .padding(.horizontal, 20).padding(.top, 12)
                 PopularTracks(artistName: name)
                 if !shelves.yours.isEmpty {
@@ -609,7 +790,7 @@ struct CatalogAlbumTile: View {
                 .overlay(alignment: .bottomTrailing) {
                     if let state { AlbumBadge(state: state).padding(6) }
                 }
-            Text(album.shortTitle).font(.system(size: 14, weight: .semibold)).foregroundColor(.fg).lineLimit(1).padding(.top, 7)
+            Text(album.shortTitle).appFont(14, .semibold).foregroundColor(.fg).lineLimit(1).padding(.top, 7)
             HStack(spacing: 0) {
                 Text(album.year.map { String($0) + (state?.caption == nil ? "" : " · ") } ?? "")
                     .foregroundColor(Color.fg2)

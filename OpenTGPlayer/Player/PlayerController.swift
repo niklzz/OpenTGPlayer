@@ -1,4 +1,5 @@
 import AVFoundation
+import Combine
 import MediaPlayer
 import UIKit
 
@@ -11,16 +12,106 @@ final class PlaybackClock: ObservableObject {
     @Published var time: Double = 0
 }
 
+/// One place in the queue. The same song can be queued twice: each copy is its own entry, moved and removed alone.
+struct QueueEntry: Identifiable, Equatable {
+    let id: Int
+    var song: Song
+}
+
+/// The queue as it plays: the entries already played, the current one at `index`, and what comes next.
+struct QueueState {
+    var entries: [QueueEntry] = []
+    var index = 0
+    var shuffle = false
+    /// Entry ids in the order they play unshuffled; turning shuffle off sorts what is still to come by it.
+    var order: [Int] = []
+    /// Where the music was started from (an album, a playlist), shown over the player.
+    var source: String?
+    /// The collection it was started from, for the listening history (an album is known from the song itself).
+    var collection: SongCollection?
+
+    var current: QueueEntry? { entries.indices.contains(index) ? entries[index] : nil }
+    var upcoming: ArraySlice<QueueEntry> { entries.indices.contains(index) ? entries[(index + 1)...] : [] }
+
+    /// Adds songs after the current entry (in their own order) or at the end; the unshuffled order gets them at
+    /// the same place, so they still come next once shuffle is off.
+    mutating func insert(_ new: [QueueEntry], next: Bool) {
+        if next, current != nil {
+            entries.insert(contentsOf: new, at: index + 1)
+            let after = current.flatMap { order.firstIndex(of: $0.id) }.map { $0 + 1 } ?? order.count
+            order.insert(contentsOf: new.map(\.id), at: after)
+        } else {
+            entries.append(contentsOf: new)
+            order.append(contentsOf: new.map(\.id))
+        }
+    }
+
+    /// Takes out the entries whose songs are gone. Returns whether the current one was among them; the entry that
+    /// followed it is current then.
+    mutating func drop(_ gone: Set<String>) -> Bool {
+        let currentGone = current.map { gone.contains($0.song.id) } ?? false
+        let removedBefore = entries.prefix(index).filter { gone.contains($0.song.id) }.count
+        entries.removeAll { gone.contains($0.song.id) }
+        let kept = Set(entries.map(\.id))
+        order.removeAll { !kept.contains($0) }
+        index = max(0, min(index - removedBefore, entries.count - 1))
+        return currentGone
+    }
+
+    /// The library's newer copies of the queued songs (a like, a download, a new title).
+    mutating func refresh(_ fresh: [String: Song]) -> Bool {
+        var changed = false
+        for position in entries.indices {
+            if let song = fresh[entries[position].song.id], song != entries[position].song {
+                entries[position].song = song
+                changed = true
+            }
+        }
+        return changed
+    }
+}
+
+/// Counts a song as listened to once enough of it has actually played: half of it, at most 4 minutes, on songs of
+/// 30 s and more. Seeks and jumps add nothing, so skipping ahead or a quick skip never counts.
+struct ListenCounter {
+    private(set) var heard: Double = 0
+    private(set) var counted = false
+    private var last: Double?
+
+    mutating func reset() { self = ListenCounter() }
+
+    /// Feeds the playing position; true once, when the song has been heard enough.
+    mutating func advance(to time: Double, duration: Double) -> Bool {
+        defer { last = time }
+        guard let last, !counted else { return false }
+        let step = time - last
+        if step > 0 && step < 2 { heard += step }
+        guard duration >= 30, heard >= min(duration / 2, 240) else { return false }
+        counted = true
+        return true
+    }
+}
+
+/// Where a sample returns to: the queue as it was, the second it was at, and whether it was playing.
+struct ReturnPoint {
+    var state: QueueState
+    var time: Double
+    var wasPlaying: Bool
+    var repeatMode: RepeatMode
+}
+
 @MainActor
 final class PlayerController: ObservableObject {
     static let shared = PlayerController()
 
-    @Published private(set) var queue: [Song] = []
-    @Published private(set) var index = 0
+    @Published private(set) var state = QueueState()
+    /// Set while a sample plays over a queue: its end, its failure, Next or "Return" bring that queue back, once.
+    @Published private(set) var returnPoint: ReturnPoint?
+    /// The queue before the last removal or clearing, while it can still be put back.
+    @Published private(set) var undoState: (state: QueueState, cleared: Bool)?
     @Published private(set) var isPlaying = false
     @Published private(set) var isLoading = false
     @Published private(set) var duration: Double = 0
-    @Published private(set) var shuffle = false
     @Published private(set) var repeatMode: RepeatMode = .off
     @Published private(set) var artwork: UIImage?
     @Published var errorText: String?
@@ -32,12 +123,36 @@ final class PlayerController: ObservableObject {
     private var statusObservation: NSKeyValueObservation?
     private var streamLoader: TelegramStreamLoader?
     private var loadToken = UUID()
-    private var unshuffled: [Song] = []
     private var currentFileId: Int?
     private var currentFileSongId: String?
+    private var nextEntryId = 0
+    private var listen = ListenCounter()
+    /// Where a full listen goes (tests catch it here).
+    var recordListen: (String, SongCollection?) -> Void = { LibraryStore.shared.recordListen(songId: $0, collection: $1) }
+    /// What the listener asked for: play or pause. An interruption that ends resumes only when this is set.
+    private(set) var wantsPlayback = false {
+        didSet {
+            #if DEBUG
+            if !Self.loadsMedia { isPlaying = wantsPlayback }
+            #endif
+        }
+    }
 
-    var current: Song? { queue.indices.contains(index) ? queue[index] : nil }
-    var hasNext: Bool { index + 1 < queue.count || repeatMode == .all }
+    #if DEBUG
+    /// Tests and UI scenarios exercise the real queue without AVPlayer or TDLib.
+    static var loadsMedia = Fixtures.uiScenario == nil
+    #endif
+
+    var queue: [Song] { state.entries.map(\.song) }
+    var entries: [QueueEntry] { state.entries }
+    var index: Int { state.index }
+    var shuffle: Bool { state.shuffle }
+    var source: String? { state.source }
+    var current: Song? { state.current?.song }
+    var upcoming: ArraySlice<QueueEntry> { state.upcoming }
+    var hasNext: Bool { index + 1 < state.entries.count || repeatMode == .all || returnPoint != nil }
+    /// The song a sample returns to.
+    var returnSong: Song? { returnPoint?.state.current?.song }
 
     private init() {
         player.automaticallyWaitsToMinimizeStalling = true
@@ -63,6 +178,7 @@ final class PlayerController: ObservableObject {
             Task { @MainActor in
                 guard let self, let item, item === self.player.currentItem else { return }
                 Log.error("player", "stopped mid-song \(self.current?.id ?? "-"): \(error.map { "\($0)" } ?? "no error")")
+                if self.sampleFailed() { return }
                 self.errorText = error?.localizedDescription ?? "Playback stopped."
             }
         }
@@ -72,7 +188,8 @@ final class PlayerController: ObservableObject {
             let options = AVAudioSession.InterruptionOptions(rawValue: info?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0)
             Task { @MainActor in
                 guard let self else { return }
-                if type == .ended, options.contains(.shouldResume) {
+                // Only music the listener left playing comes back after a call: never a paused one.
+                if type == .ended, options.contains(.shouldResume), self.wantsPlayback, self.player.currentItem != nil {
                     self.activateSession()
                     self.player.play()
                 }
@@ -83,54 +200,150 @@ final class PlayerController: ObservableObject {
 
     // MARK: Queue
 
-    func play(_ songs: [Song], startAt start: Int = 0) {
-        guard songs.indices.contains(start) else { return }
-        unshuffled = songs
-        queue = songs
-        index = start
-        shuffle = false
-        loadCurrent(autoPlay: true)
-    }
-
-    /// A catalog song that isn't yours: its 30-second preview, alone, like any song. Its own row again pauses or resumes.
-    func playSample(_ track: Catalog.Track) {
-        if current?.sample?.id == track.id { togglePlay() } else { play([Song(sample: track)]) }
-    }
-
-    func playShuffled(_ songs: [Song]) {
-        guard !songs.isEmpty else { return }
-        unshuffled = songs
-        queue = songs.shuffled()
-        index = 0
-        shuffle = true
-        loadCurrent(autoPlay: true)
-    }
-
-    func playNext(_ song: Song) {
-        guard current != nil else { return play([song]) }
-        queue.insert(song, at: index + 1)
-        unshuffled.append(song)
-    }
-
-    func addToQueue(_ song: Song) {
-        guard current != nil else { return play([song]) }
-        queue.append(song)
-        unshuffled.append(song)
-    }
-
-    func toggleShuffle() {
-        guard let song = current else { return }
-        if shuffle {
-            queue = unshuffled
-            index = unshuffled.firstIndex { $0.id == song.id } ?? 0
-        } else {
-            var rest = queue
-            rest.remove(at: index)
-            rest.shuffle()
-            queue = [song] + rest
-            index = 0
+    private func makeEntries(_ songs: [Song]) -> [QueueEntry] {
+        songs.map { song in
+            nextEntryId += 1
+            return QueueEntry(id: nextEntryId, song: song)
         }
-        shuffle.toggle()
+    }
+
+    /// Starts a new queue. Explicitly playing full songs drops a sample's way back and the last undo.
+    func play(_ songs: [Song], startAt start: Int = 0, from source: String? = nil, collection: SongCollection? = nil) {
+        guard songs.indices.contains(start) else { return }
+        let entries = makeEntries(songs)
+        returnPoint = nil
+        undoState = nil
+        state = QueueState(entries: entries, index: start, shuffle: false, order: entries.map(\.id), source: source,
+                           collection: collection)
+        loadCurrent(autoPlay: true)
+    }
+
+    /// A catalog song that isn't yours: its 30-second preview, alone, like any song. Its own row again pauses or
+    /// resumes. The queue it interrupts is kept (the first sample's moment, not a later sample's) and comes back
+    /// when the sample ends, fails, or on Next or Return.
+    func playSample(_ track: Catalog.Track) {
+        if current?.sample?.id == track.id { return togglePlay() }
+        if returnPoint == nil, let song = current, !song.isSample {
+            returnPoint = ReturnPoint(state: state, time: clock.time, wasPlaying: wantsPlayback, repeatMode: repeatMode)
+        }
+        undoState = nil
+        let entries = makeEntries([Song(sample: track)])
+        state = QueueState(entries: entries, index: 0, shuffle: false, order: entries.map(\.id), source: nil)
+        loadCurrent(autoPlay: true)
+    }
+
+    /// Back from a sample to the queue it interrupted: the same entry at the same second, playing only if it was.
+    func returnFromSample() {
+        guard let point = returnPoint else { return }
+        Log.info("player", "back from the sample to \(point.state.current?.song.id ?? "-") at \(Int(point.time)) s")
+        returnPoint = nil
+        undoState = nil
+        state = point.state
+        repeatMode = point.repeatMode
+        loadCurrent(autoPlay: point.wasPlaying, startTime: point.time)
+    }
+
+    /// A sample that couldn't play (an expired or missing preview) returns to its queue. True when it did.
+    private func sampleFailed() -> Bool {
+        guard current?.isSample == true, returnPoint != nil else { return false }
+        returnFromSample()
+        return true
+    }
+
+    func playShuffled(_ songs: [Song], from source: String? = nil, collection: SongCollection? = nil) {
+        guard !songs.isEmpty else { return }
+        let entries = makeEntries(songs)
+        returnPoint = nil
+        undoState = nil
+        state = QueueState(entries: entries.shuffled(), index: 0, shuffle: true, order: entries.map(\.id), source: source,
+                           collection: collection)
+        loadCurrent(autoPlay: true)
+    }
+
+    /// Plays these songs right after the current one, in their order, as one change. During a sample they go
+    /// into the queue it returns to.
+    func playNext(_ songs: [Song]) { insert(songs, next: true) }
+    func playNext(_ song: Song) { insert([song], next: true) }
+
+    /// Adds these songs at the end of the queue.
+    func playLast(_ songs: [Song]) { insert(songs, next: false) }
+    func addToQueue(_ song: Song) { insert([song], next: false) }
+
+    private func insert(_ songs: [Song], next: Bool) {
+        guard !songs.isEmpty else { return }
+        if returnPoint != nil {
+            returnPoint?.state.insert(makeEntries(songs), next: next)
+            return
+        }
+        guard current != nil else { return play(songs) }
+        undoState = nil
+        state.insert(makeEntries(songs), next: next)
+    }
+
+    /// Moves songs among those still to come (offsets count from the first of them). A hand-made order ends
+    /// shuffle and becomes the order itself.
+    func moveUpcoming(from offsets: IndexSet, to destination: Int) {
+        let start = index + 1
+        var upcoming = Array(state.upcoming)
+        guard !offsets.isEmpty, offsets.allSatisfy(upcoming.indices.contains),
+              (0...upcoming.count).contains(destination) else { return }
+        let moving = offsets.map { upcoming[$0] }
+        upcoming = upcoming.enumerated().filter { !offsets.contains($0.offset) }.map(\.element)
+        upcoming.insert(contentsOf: moving, at: destination - offsets.filter { $0 < destination }.count)
+        undoState = nil
+        var updated = state
+        updated.entries.replaceSubrange(start..., with: upcoming)
+        updated.shuffle = false
+        updated.order = updated.entries.map(\.id)
+        state = updated
+    }
+
+    /// Removes songs still to come (offsets count from the first of them); Undo puts them back.
+    func removeUpcoming(at offsets: IndexSet) {
+        let ids = Set(offsets.compactMap { state.upcoming.dropFirst($0).first?.id })
+        guard !ids.isEmpty else { return }
+        undoState = (state, false)
+        var updated = state
+        updated.entries.removeAll { ids.contains($0.id) }
+        updated.order.removeAll { ids.contains($0) }
+        state = updated
+    }
+
+    /// Removes everything still to come; the current song plays on. Undo puts it back.
+    func clearUpcoming() {
+        guard !state.upcoming.isEmpty else { return }
+        undoState = (state, true)
+        var updated = state
+        let ids = Set(updated.upcoming.map(\.id))
+        updated.entries.removeAll { ids.contains($0.id) }
+        updated.order.removeAll { ids.contains($0) }
+        state = updated
+    }
+
+    /// Puts back what the last removal or clearing took, while the same entry is still playing.
+    func undoQueueChange() {
+        guard let undo = undoState else { return }
+        undoState = nil
+        guard undo.state.current?.id == state.current?.id, undo.state.index == state.index else { return }
+        state = undo.state
+    }
+
+    /// Shuffles what is still to come; off again, what is still to come plays in its unshuffled order. Songs
+    /// played meanwhile stay played either way.
+    func toggleShuffle() {
+        guard current != nil else { return }
+        var updated = state
+        var upcoming = Array(updated.upcoming)
+        if updated.shuffle {
+            let rank = Dictionary(uniqueKeysWithValues: updated.order.enumerated().map { ($1, $0) })
+            upcoming.sort { (rank[$0.id] ?? .max) < (rank[$1.id] ?? .max) }
+        } else {
+            upcoming.shuffle()
+        }
+        updated.entries.replaceSubrange((updated.index + 1)..., with: upcoming)
+        updated.shuffle.toggle()
+        undoState = nil
+        state = updated
     }
 
     func cycleRepeat() {
@@ -141,23 +354,51 @@ final class PlayerController: ObservableObject {
         }
     }
 
-    /// Keeps queued copies in step with the library (new artwork, a changed title).
+    /// Drops songs that are gone from the library (hidden or deleted from Telegram) out of the queue and out of
+    /// the queue a sample returns to; songs still there (other copies included) and samples stay. When the current
+    /// song is one of them, playback pauses and the next remaining song becomes current, paused.
+    func dropFromQueue(_ gone: Set<String>) {
+        guard !gone.isEmpty else { return }
+        if var point = returnPoint {
+            if point.state.drop(gone) { point.time = 0 }
+            returnPoint = point.state.entries.isEmpty ? nil : point
+        }
+        undoState = nil
+        guard !state.entries.isEmpty else { return }
+        var updated = state
+        let currentGone = updated.drop(gone)
+        state = updated
+        guard currentGone else { return }
+        pause()
+        isPlaying = false
+        if state.entries.isEmpty {
+            loadToken = UUID()
+            streamLoader?.cancelAll()
+            streamLoader = nil
+            player.replaceCurrentItem(with: nil)
+            isLoading = false
+            clock.time = 0
+            duration = 0
+            errorText = nil
+            artwork = nil
+            updateNowPlaying()
+        } else {
+            loadCurrent(autoPlay: false)
+        }
+    }
+
     /// The queue's songs as the library has them now (a like, a download, a new title), matched by id
     /// in the new list itself: the library's lookups may still belong to the old one while it changes.
     func refresh(from songs: [Song]) {
-        guard !queue.isEmpty else { return }
-        let wanted = Set(queue.map(\.id))
+        guard !state.entries.isEmpty else { return }
+        var wanted = Set(state.entries.map(\.song.id))
+        if let point = returnPoint { wanted.formUnion(point.state.entries.map(\.song.id)) }
         var fresh: [String: Song] = [:]
         for song in songs where wanted.contains(song.id) { fresh[song.id] = song }
-        var changed = false
-        var updated = queue
-        for position in updated.indices {
-            if let song = fresh[updated[position].id], song != updated[position] {
-                updated[position] = song
-                changed = true
-            }
-        }
-        if changed { queue = updated }
+        guard !fresh.isEmpty else { return }
+        var updated = state
+        if updated.refresh(fresh) { state = updated }
+        if var point = returnPoint, point.state.refresh(fresh) { returnPoint = point }
     }
 
     // MARK: Controls
@@ -168,6 +409,10 @@ final class PlayerController: ObservableObject {
 
     func resume() {
         guard current != nil else { return }
+        wantsPlayback = true
+        #if DEBUG
+        if !Self.loadsMedia { return }
+        #endif
         if player.currentItem == nil {
             loadCurrent(autoPlay: true)
             return
@@ -177,15 +422,17 @@ final class PlayerController: ObservableObject {
     }
 
     func pause() {
+        wantsPlayback = false
         player.pause()
     }
 
     func next() {
-        guard !queue.isEmpty else { return }
-        if index + 1 < queue.count {
-            index += 1
+        if current?.isSample == true, returnPoint != nil { return returnFromSample() }
+        guard !state.entries.isEmpty else { return }
+        if index + 1 < state.entries.count {
+            state.index += 1
         } else {
-            index = 0
+            state.index = 0
             if repeatMode != .all {
                 loadCurrent(autoPlay: false)
                 return
@@ -195,12 +442,12 @@ final class PlayerController: ObservableObject {
     }
 
     func previous() {
-        guard !queue.isEmpty else { return }
+        guard !state.entries.isEmpty else { return }
         if clock.time > 3 || index == 0 {
             seek(to: 0)
             return
         }
-        index -= 1
+        state.index -= 1
         loadCurrent(autoPlay: true)
     }
 
@@ -224,9 +471,13 @@ final class PlayerController: ObservableObject {
 
     #if DEBUG
     /// Previews and tests: shows this queue as if it were playing, without loading anything.
-    func stage(_ songs: [Song], at start: Int = 0, playing: Bool = true, time: Double = 0) {
-        queue = songs
-        index = start
+    func stage(_ songs: [Song], at start: Int = 0, playing: Bool = true, time: Double = 0, from source: String? = nil) {
+        let entries = makeEntries(songs)
+        state = QueueState(entries: entries, index: start, shuffle: false, order: entries.map(\.id), source: source)
+        returnPoint = nil
+        undoState = nil
+        repeatMode = .off
+        wantsPlayback = playing
         isPlaying = playing
         isLoading = false
         errorText = nil
@@ -235,15 +486,25 @@ final class PlayerController: ObservableObject {
     }
     #endif
 
+    /// Jumps to an entry of the queue; the ones skipped count as played.
     func play(at queueIndex: Int) {
-        guard queue.indices.contains(queueIndex) else { return }
-        index = queueIndex
+        guard state.entries.indices.contains(queueIndex) else { return }
+        if !(state.entries[queueIndex].song.isSample) { returnPoint = nil }
+        state.index = queueIndex
         loadCurrent(autoPlay: true)
+    }
+
+    /// Jumps to the entry with this id (a row of the queue).
+    func play(entry id: Int) {
+        if let position = state.entries.firstIndex(where: { $0.id == id }) { play(at: position) }
     }
 
     private func trackEnded() {
         Log.info("player", "ended \(current?.id ?? "-")")
-        if repeatMode == .one {
+        if current?.isSample == true, returnPoint != nil {
+            returnFromSample()
+        } else if repeatMode == .one {
+            listen.reset()   // each time round is a listen of its own
             seek(to: 0)
             player.play()
         } else {
@@ -253,15 +514,25 @@ final class PlayerController: ObservableObject {
 
     // MARK: Loading
 
-    private func loadCurrent(autoPlay: Bool) {
+    /// Loads the current entry; `startTime`: the second to start from (back from a sample).
+    private func loadCurrent(autoPlay: Bool, startTime: Double = 0) {
         guard let song = current else { return }
-        Log.info("player", "load \(song.id) \"\(song.title)\" · \(song.displayArtist), \(song.fileExtension), autoplay \(autoPlay), queue \(index + 1)/\(queue.count)")
+        wantsPlayback = autoPlay
+        listen.reset()
+        #if DEBUG
+        if !Self.loadsMedia {
+            duration = Double(song.duration)
+            clock.time = startTime
+            return
+        }
+        #endif
+        Log.info("player", "load \(song.id) \"\(song.title)\" · \(song.displayArtist), \(song.fileExtension), autoplay \(autoPlay), queue \(index + 1)/\(state.entries.count)")
         let token = UUID()
         loadToken = token
         errorText = nil
         isLoading = true
         duration = Double(song.duration)
-        clock.time = 0
+        clock.time = startTime
         streamLoader?.cancelAll()
         streamLoader = nil
         player.replaceCurrentItem(with: nil)
@@ -279,7 +550,14 @@ final class PlayerController: ObservableObject {
             do {
                 let item = try await makeItem(for: song, token: token)
                 guard token == loadToken else { return }
+                if startTime > 0 { seeksRunning += 1 }   // the new item's first ticks say 0 until the seek lands
                 player.replaceCurrentItem(with: item)
+                if startTime > 0 {
+                    await Self.waitUntilReady(item)
+                    seeksRunning -= 1
+                    guard token == loadToken else { return }
+                    seek(to: startTime)
+                }
                 if autoPlay {
                     activateSession()
                     player.play()
@@ -290,11 +568,12 @@ final class PlayerController: ObservableObject {
             } catch {
                 guard token == loadToken else { return }
                 Log.error("player", "couldn't load \(song.id): \(error)")
+                if sampleFailed() { return }
                 isLoading = false
                 errorText = TelegramService.friendly(error)
                 // A song deleted from its chat can't come back: go on to the next one.
-                if (error as? TDError)?.code == 404, autoPlay, index + 1 < queue.count {
-                    index += 1
+                if (error as? TDError)?.code == 404, autoPlay, index + 1 < state.entries.count {
+                    state.index += 1
                     loadCurrent(autoPlay: true)
                 }
             }
@@ -343,6 +622,17 @@ final class PlayerController: ObservableObject {
         return AVPlayerItem(url: playableURL(path: path, fileId: fileId, ext: ext))
     }
 
+    /// A seek before the item is ready may be dropped: wait for it (at most 10 s, then seek anyway).
+    private static func waitUntilReady(_ item: AVPlayerItem) async {
+        guard item.status == .unknown else { return }
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask { for await status in item.publisher(for: \.status).values where status != .unknown { break } }
+            group.addTask { try? await Task.sleep(nanoseconds: 10_000_000_000) }
+            await group.next()
+            group.cancelAll()
+        }
+    }
+
     /// AVPlayer picks the format from the extension, so give extension-less files a linked name.
     private func playableURL(path: String, fileId: Int, ext: String) -> URL {
         let url = URL(fileURLWithPath: path)
@@ -379,6 +669,7 @@ final class PlayerController: ObservableObject {
     private func tick(_ seconds: Double) {
         guard seconds.isFinite, seeksRunning == 0 else { return }
         clock.time = seconds
+        heard(seconds)
         if let itemDuration = player.currentItem?.duration.seconds, itemDuration.isFinite, itemDuration > 0,
            abs(itemDuration - duration) > 0.5 {
             duration = itemDuration
@@ -386,7 +677,18 @@ final class PlayerController: ObservableObject {
         }
     }
 
+    /// Counts the current song into the listening history once it has been heard through; samples never count.
+    func heard(_ seconds: Double) {
+        guard isPlaying, let song = current, !song.isSample, listen.advance(to: seconds, duration: duration) else { return }
+        let collection = state.collection ?? song.albumKey.map(SongCollection.album)
+        Log.info("player", "listened \(song.id) from \(collection?.historyKey ?? "-")")
+        recordListen(song.id, collection)
+    }
+
     private func statusChanged(_ status: AVPlayer.TimeControlStatus) {
+        #if DEBUG
+        if !Self.loadsMedia { return }   // the idle AVPlayer's first report would stop a staged queue
+        #endif
         switch status {
         case .playing: Log.info("player", "playing")
         case .paused: Log.info("player", "paused at \(Int(clock.time)) s")
@@ -396,6 +698,7 @@ final class PlayerController: ObservableObject {
         }
         if let item = player.currentItem, item.status == .failed {
             Log.error("player", "item failed: \(item.error.map { "\($0)" } ?? "?")")
+            if sampleFailed() { return }
         }
         let playing = status != .paused
         let loading = status == .waitingToPlayAtSpecifiedRate || (player.currentItem == nil && current != nil && isLoading)

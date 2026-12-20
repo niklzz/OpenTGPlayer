@@ -17,8 +17,13 @@ final class LibraryStore: ObservableObject {
     @Published var downloadError: String?
     /// Albums liked from the catalog that aren't in the storage: they're in the library without a badge.
     @Published private(set) var likedCatalog: [Catalog.Album] = []
+    @Published private(set) var likedCatalogTracks: Set<Int64> = []   // ♥ on samples: songs not in the storage yet
+    /// Listening history for Home: read off the main thread, for the storage in use.
+    @Published private(set) var listening = ListeningSummary()
     /// Albums and artists hidden on this phone (they stay in Telegram); Account lists them to bring back.
     @Published private(set) var hiddenItems: [HiddenItem] = []
+    /// Album cards with a delete from Telegram running right now (a second tap must not send it again).
+    @Published private(set) var deletingAlbums: Set<String> = []
 
     struct HiddenItem: Identifiable, Hashable {
         let kind: String   // "album" (its key) | "artist" (its topic id)
@@ -67,7 +72,7 @@ final class LibraryStore: ObservableObject {
         // which the reload right after builds off the main thread.
         apply(LibraryIndex.read(db, chat: syncedChatId, search: readAllNow))
         playlists = Self.readPlaylists(db)
-        if !readAllNow { reloadLibrary() }
+        if readAllNow { listening = Self.readListening(db, chat: syncedChatId) } else { reloadLibrary(); reloadListening() }
         reloadLinks()
     }
 
@@ -106,7 +111,19 @@ final class LibraryStore: ObservableObject {
         """)
         // Our tracks' ids on the services, from the helper's links.json: ("itunes", "528437514") -> "k3f9x2a".
         db.exec("CREATE TABLE IF NOT EXISTS track_links(service TEXT, sid TEXT, uid TEXT, PRIMARY KEY(service, sid))")
+        // Full listens on this device (no samples, no quick skips): ids and times only, apart for each storage.
+        db.exec("""
+        CREATE TABLE IF NOT EXISTS listens(chat_id INTEGER, song_id TEXT, collection TEXT, at REAL);
+        CREATE INDEX IF NOT EXISTS listens_chat ON listens(chat_id, collection);
+        """)
         db.exec("ALTER TABLE chats ADD COLUMN links_remote TEXT")
+        db.exec("ALTER TABLE chats ADD COLUMN liked_remote TEXT")
+        // ♥ tapped here that the helper's liked.json may not have seen yet: they win over an older liked.json.
+        // sent: when the #tmtracklike went out, 0 = not yet (sent again at the next sync, and stands till then).
+        db.exec("CREATE TABLE IF NOT EXISTS like_pending(uid TEXT PRIMARY KEY, liked INTEGER, at REAL)")
+        db.exec("ALTER TABLE like_pending ADD COLUMN sent REAL DEFAULT 1")
+        // ♥ on a catalog song not in the storage (a sample): kept here, the helper keeps it too (#tmtracklike catalog:).
+        db.exec("CREATE TABLE IF NOT EXISTS catalog_likes(track INTEGER PRIMARY KEY, liked INTEGER, at REAL, sent REAL DEFAULT 0, command TEXT)")
         db.exec("ALTER TABLE albums ADD COLUMN cover_uid TEXT")
         db.exec("ALTER TABLE albums ADD COLUMN hot TEXT")         // "3,7,13": the card's popular tracks   // the card photo's unique_id: stable, unlike cover_remote
         var version = 0
@@ -196,6 +213,45 @@ final class LibraryStore: ObservableObject {
             chat = SyncedChat(id: row.int64(0), title: row.string(1) ?? "", lastSync: row.double(2))
         }
         storage = chat
+        reloadListening()
+    }
+
+    // MARK: Listening history
+
+    /// A song heard through (see ListenCounter), counted for the collection it played from.
+    func recordListen(songId: String, collection: SongCollection?) {
+        guard syncedChatId != 0 else { return }
+        db.run("INSERT INTO listens(chat_id, song_id, collection, at) VALUES(?, ?, ?, ?)",
+               [syncedChatId, songId, collection?.historyKey, Date().timeIntervalSince1970])
+        reloadListening()
+    }
+
+    /// Forgets what this storage's listening history holds (the searches are the caller's).
+    func clearListeningHistory() {
+        db.run("DELETE FROM listens WHERE chat_id = ?", [syncedChatId])
+        reloadListening()
+    }
+
+    private func reloadListening() {
+        let chat = syncedChatId
+        load("listening", { Self.readListening($0, chat: chat) }) { [weak self] in self?.listening = $0 }
+    }
+
+    nonisolated static func readListening(_ db: SQLiteDB, chat: Int64) -> ListeningSummary {
+        var summary = ListeningSummary()
+        db.query("""
+        SELECT collection FROM listens WHERE chat_id = ? AND collection IS NOT NULL
+        GROUP BY collection ORDER BY MAX(at) DESC LIMIT 50
+        """, [chat]) { row in
+            if let collection = row.string(0).flatMap(SongCollection.init(historyKey:)) { summary.recent.append(collection) }
+        }
+        db.query("""
+        SELECT collection FROM listens WHERE chat_id = ? AND collection IS NOT NULL
+        GROUP BY collection ORDER BY COUNT(*) DESC, MAX(at) DESC LIMIT 50
+        """, [chat]) { row in
+            if let collection = row.string(0).flatMap(SongCollection.init(historyKey:)) { summary.frequent.append(collection) }
+        }
+        return summary
     }
 
     func song(_ id: String) -> Song? {
@@ -212,7 +268,11 @@ final class LibraryStore: ObservableObject {
         case .all, .telegram:
             return songs
         case .liked:
-            return songs.filter { $0.liked }.sorted { $0.likedAt > $1.likedAt }
+            // A recording lies in its album and in playlist topics: it's listed once, the downloaded copy if any.
+            var seen = Set<String>()
+            return songs.filter { $0.liked }
+                .sorted { ($0.likedAt, $0.isDownloaded ? 1 : 0, -$0.messageId) > ($1.likedAt, $1.isDownloaded ? 1 : 0, -$1.messageId) }
+                .filter { song in song.trackUid.map { seen.insert($0).inserted } ?? true }
         case .downloaded:
             return songs.filter { $0.isDownloaded }
         case .playlist(let id):
@@ -228,6 +288,69 @@ final class LibraryStore: ObservableObject {
     private func pick(_ positions: [Int]?) -> [Song] {
         (positions ?? []).compactMap { songs.indices.contains($0) ? songs[$0] : nil }
     }
+
+    /// The collection narrowed by the playlist page's filters: the one list its rows, Play and Shuffle use.
+    /// `offline` keeps only downloads; `query` searches titles, artists and albums with every word.
+    func songs(in collection: SongCollection, offline: Bool, query: String) -> [Song] {
+        let all = songs(in: collection)
+        let kept = offline ? all.filter(\.isDownloaded) : all
+        return Self.filter(kept, query: query.trimmingCharacters(in: .whitespaces))
+    }
+
+    // MARK: Album counts
+
+    /// A release's size and how many of its tracks are in Telegram and downloaded on this iPhone.
+    /// With the catalog tracklist, tracks are counted by catalog ids (links table, then the card's numbering):
+    /// a recording posted twice counts once. Without it, the card's songs are counted by #tr_ (else number/message).
+    func albumCounts(tracks: [Catalog.Track], total: Int? = nil) -> AlbumCounts {
+        let card = albums.first { $0.itunesId == tracks.first?.albumId }
+        let cardSongs = card.map { songs(in: .album($0.id)) } ?? []
+        var inTG = 0, onPhone = 0
+        for track in tracks {
+            guard let song = ownedSong(track) else { continue }
+            inTG += 1
+            // A duplicate message of the same recording may be the downloaded copy.
+            if song.isDownloaded || cardSongs.contains(where: { Self.sameRecording($0, song) && $0.isDownloaded }) {
+                onPhone += 1
+            }
+        }
+        return AlbumCounts(total: max(total ?? tracks.count, inTG), inTG: inTG, onPhone: onPhone)
+    }
+
+    func albumCounts(album: Album, total: Int? = nil) -> AlbumCounts {
+        var recordings: [String: Bool] = [:]   // recording key → downloaded
+        for song in songs(in: .album(album.id)) {
+            let key = song.trackUid.map { "u:\($0)" }
+                ?? (song.trackNo > 0 ? "n:\(song.trackNo)" : "m:\(song.messageId)")
+            recordings[key] = recordings[key, default: false] || song.isDownloaded
+        }
+        let onPhone = recordings.values.filter { $0 }.count
+        return AlbumCounts(total: max(total ?? 0, 0), inTG: recordings.count, onPhone: onPhone)
+    }
+
+    private static func sameRecording(_ a: Song, _ b: Song) -> Bool {
+        if a.id == b.id { return true }
+        if let ua = a.trackUid, let ub = b.trackUid { return ua == ub }
+        return a.trackNo > 0 && a.trackNo == b.trackNo && a.albumKey != nil && a.albumKey == b.albumKey
+    }
+
+    /// The release size the app knows without the catalog tracklist: a request's total, else the count
+    /// remembered when the catalog album page was last read.
+    func knownAlbumTotal(catalogId: Int64?) -> Int {
+        guard let catalogId else { return 0 }
+        if let total = RequestStore.shared.latest(album: catalogId)?.total, total > 0 { return total }
+        return Catalog.cachedCount(id: catalogId) ?? 0
+    }
+
+    /// Whether this card is still the same album in the current storage (confirmed actions bind to it).
+    func albumStillInStorage(_ album: Album) -> Bool {
+        guard album.chatId != 0, album.chatId == syncedChatId else { return false }
+        var found = false
+        db.query("SELECT 1 FROM albums WHERE chat_id = ? AND key = ?", [syncedChatId, album.id]) { _ in found = true }
+        return found
+    }
+
+    func isDeleting(_ album: Album) -> Bool { deletingAlbums.contains("\(album.chatId):\(album.id)") }
 
     /// Every song in this order, narrowed to the query, from the lookups built off the main thread.
     func songs(sortedBy sort: SongSort, matching query: String = "") -> [Song] {
@@ -280,14 +403,35 @@ final class LibraryStore: ObservableObject {
 
     // MARK: Likes
 
+    /// Sends a text into 📥 Заказы: how a ♥ reaches the helper and from there every connected service
+    /// (docs/likes-playlists.md). Tests swap it to see what would be sent.
+    var sendCommand: (_ chatId: Int64, _ topicId: Int64, _ text: String) async throws -> Void = { chat, topic, text in
+        _ = try await TGApi.sendText(text, chatId: chat, topicId: topic)
+    }
+
+    /// ♥ on a song: every copy of the recording flips at once. A song of the storage (#tr_) sends #tmtracklike to the
+    /// helper, which confirms it in liked.json. Not a ❤️ reaction: an album's tracks share one (decisions/034).
     func toggleLike(_ id: String) {
         guard let current = song(id) else { return }
         let liked = !current.liked
         let now = Date().timeIntervalSince1970
-        db.run("UPDATE songs SET liked = ?, liked_at = ? WHERE id = ?", [liked, now, id])
-        mutate(id) {
-            $0.liked = liked
-            $0.likedAt = now
+        var ids = [id]
+        if let uid = current.trackUid {
+            ids = []
+            db.query("SELECT id FROM songs WHERE chat_id = ? AND track_uid = ?", [current.chatId, uid]) { row in
+                if let songId = row.string(0) { ids.append(songId) }
+            }
+            db.run("INSERT OR REPLACE INTO like_pending(uid, liked, at, sent) VALUES(?, ?, ?, 0)", [uid, liked, now])
+            Task { await sendTaps(olderThan: now + 1) }
+        }
+        db.transaction {
+            for songId in ids { db.run("UPDATE songs SET liked = ?, liked_at = ? WHERE id = ?", [liked, now, songId]) }
+        }
+        for songId in ids {
+            mutate(songId) {
+                $0.liked = liked
+                $0.likedAt = now
+            }
         }
         ToastCenter.shared.show(.like, liked ? String(localized: "Added to Liked Songs") : String(localized: "Removed from Liked Songs"),
                                 "\(current.title) · \(current.displayArtist)")
@@ -295,16 +439,72 @@ final class LibraryStore: ObservableObject {
 
     func isLiked(_ id: String) -> Bool { song(id)?.liked ?? false }
 
+    /// ♥ taps not sent yet, as #tmtracklike, oldest first; each marked sent once Telegram took it. No server yet
+    /// (no 📥 Заказы) or no network: they wait for the next call. The sync calls it for taps that failed earlier.
+    func sendTaps(olderThan limit: Double) async {
+        let topics = serverTopics
+        guard topics.orders != 0 else { return }
+        var taps: [(at: Double, text: String, sent: String, key: String)] = []
+        db.query("SELECT uid, liked, at FROM like_pending WHERE sent = 0 AND at < ?", [limit]) { row in
+            if let uid = row.string(0) {
+                taps.append((row.double(2), ForumFormat.trackLike(uid: uid, like: row.bool(1), at: row.double(2)),
+                             "UPDATE like_pending SET sent = ? WHERE uid = ? AND at = ?", uid))
+            }
+        }
+        db.query("SELECT track, at, command FROM catalog_likes WHERE sent = 0 AND at < ?", [limit]) { row in
+            if let text = row.string(2) {
+                taps.append((row.double(1), text, "UPDATE catalog_likes SET sent = ? WHERE track = ? AND at = ?", String(row.int64(0))))
+            }
+        }
+        for tap in taps.sorted(by: { $0.at < $1.at }) {
+            do {
+                try await sendCommand(topics.chat, topics.orders, tap.text)
+                db.run(tap.sent, [Date().timeIntervalSince1970, tap.key, tap.at])
+            } catch {
+                Log.error("like", "♥ \(tap.key) not sent: \(error)")
+                return
+            }
+        }
+    }
+
+    /// The library song a catalog song is (ownedSong); a Deezer one, with no iTunes ids, by its names.
+    func song(of track: Catalog.Track) -> Song? {
+        track.id < 0 ? librarySong(title: track.title, artist: track.artist, duration: track.duration) : ownedSong(track)
+    }
+
+    func isLiked(_ track: Catalog.Track) -> Bool { song(of: track)?.liked ?? likedCatalogTracks.contains(track.id) }
+
+    /// ♥ on a catalog song: yours → as any song of the library. Not in the storage yet (a sample): kept here and by
+    /// the helper, which likes it in your services and, once it can, brings the song into the storage already liked.
+    /// ponytail: such a song isn't in Liked Songs until it arrives; list catalog_likes there if that's missed.
+    func toggleLike(_ track: Catalog.Track) {
+        if let mine = song(of: track) { return toggleLike(mine.id) }
+        let liked = !likedCatalogTracks.contains(track.id), now = Date().timeIntervalSince1970
+        db.run("INSERT OR REPLACE INTO catalog_likes(track, liked, at, sent, command) VALUES(?, ?, ?, 0, ?)",
+               [track.id, liked, now, ForumFormat.catalogLike(id: track.id, artist: track.artist, title: track.title,
+                                                             album: track.album, duration: track.duration, like: liked, at: now)])
+        if liked { likedCatalogTracks.insert(track.id) } else { likedCatalogTracks.remove(track.id) }
+        ToastCenter.shared.show(.like, liked ? String(localized: "Added to Liked Songs") : String(localized: "Removed from Liked Songs"),
+                                "\(track.title) · \(track.artist)")
+        Task { await sendTaps(olderThan: now + 1) }
+    }
+
     // MARK: Playlists
 
+    /// A new empty playlist; its id only once the row is really in SQLite (nil when the write failed), so a
+    /// caller never opens a page for a playlist that isn't there. `playlists` catches up a moment later.
     @discardableResult
-    func createPlaylist(_ name: String) -> Int64 {
+    func createPlaylist(_ name: String) -> Int64? {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let id = db.locked {
-            db.run("INSERT INTO playlists(name, created_at) VALUES(?, ?)",
-                   [trimmed.isEmpty ? "New Playlist" : trimmed, Date().timeIntervalSince1970])
-            return db.lastInsertId
+        let id = db.locked { () -> Int64? in
+            guard db.run("INSERT INTO playlists(name, created_at) VALUES(?, ?)",
+                         [trimmed.isEmpty ? String(localized: "New Playlist") : trimmed, Date().timeIntervalSince1970]) else { return nil }
+            let id = db.lastInsertId
+            var found = false
+            db.query("SELECT 1 FROM playlists WHERE id = ?", [id]) { _ in found = true }
+            return found ? id : nil
         }
+        if id == nil { Log.error("library", "couldn't create a playlist") }
         reloadPlaylists()
         return id
     }
@@ -392,12 +592,14 @@ final class LibraryStore: ObservableObject {
     }
 
     /// Right after sign-in with no storage picked: take the forum the helper made, if there is one.
+    /// Only the one named OpenTGPlayer: some other lone group is never picked without the user's choice.
+    /// A failed list request picks nothing (the picker shows the error and offers Retry).
     func pickStorageIfObvious() async {
         guard storage == nil else { return }
-        let forums = await TGApi.loadForums()
+        guard let forums = try? await TGApi.loadForums() else { return }
         let named = forums.filter { $0.title.localizedCaseInsensitiveContains("OpenTGPlayer") }
-        guard let storage = named.count == 1 ? named[0] : (forums.count == 1 ? forums[0] : nil) else { return }
-        setStorage(storage)
+        guard named.count == 1 else { return }
+        setStorage(named[0])
         syncAll()
     }
 
@@ -442,10 +644,31 @@ final class LibraryStore: ObservableObject {
         if Date().timeIntervalSince(lastSyncStart) > 60 { syncAll() }
     }
 
-    /// Sync and wait for it to finish (pull to refresh).
-    func syncAndWait() async {
+    /// How a sync ended; a failed read or a timeout is not "done".
+    enum SyncOutcome: Equatable {
+        case success(added: Int)
+        case failure(String)
+        case timeout
+    }
+    private var lastSyncOutcome: SyncOutcome?
+
+    /// Sync and wait for it to finish (pull to refresh, first launch).
+    @discardableResult
+    func syncAndWait() async -> SyncOutcome {
+        guard storage != nil, TelegramService.shared.isReady else {
+            return .failure(String(localized: "Telegram isn't connected."))
+        }
         syncAll()
-        for _ in 0..<600 where isSyncing { try? await Task.sleep(nanoseconds: 200_000_000) }
+        guard isSyncing else {
+            return lastSyncOutcome ?? .failure(syncStatus.isEmpty ? String(localized: "Couldn't read the storage.") : syncStatus)
+        }
+        var waited = 0
+        while isSyncing && waited < 600 {
+            try? await Task.sleep(nanoseconds: 200_000_000)
+            waited += 1
+        }
+        if isSyncing { return .timeout }
+        return lastSyncOutcome ?? .failure(syncStatus.isEmpty ? String(localized: "Couldn't read the storage.") : syncStatus)
     }
 
     /// The storage chat, for telling its new messages from the rest of Telegram.
@@ -455,6 +678,7 @@ final class LibraryStore: ObservableObject {
         guard !isSyncing, TelegramService.shared.isReady, let chat = storage else { return }
         isSyncing = true
         lastSyncStart = Date()
+        lastSyncOutcome = nil
         syncStatus = "Reading \(chat.title)…"
         Task {
             let background = UIApplication.shared.beginBackgroundTask(withName: "library-sync")
@@ -469,21 +693,26 @@ final class LibraryStore: ObservableObject {
                 added = nil
                 Log.error("sync", "failed after \(String(format: "%.1f", Date().timeIntervalSince(started))) s: \(error)")
             }
+            if added != nil { storage?.lastSync = Date().timeIntervalSince1970 }
+            // The outcome and status come before isSyncing clears, so `syncAndWait` never sees a stale result.
+            if let added {
+                let message = added == 0 ? "Up to date" : "Added \(Format.songCount(added))"
+                syncStatus = message
+                lastSyncOutcome = .success(added: added)
+            } else {
+                let message = String(localized: "The storage couldn't be read. Try again later.")
+                syncStatus = message
+                lastSyncOutcome = .failure(message)
+            }
             isSyncing = false
             if resyncAfter {
                 resyncAfter = false
                 scheduleSync(after: 1, because: "something arrived during the sync")
             }
-            if added != nil { storage?.lastSync = Date().timeIntervalSince1970 }
             reloadLibrary()
             reloadPlaylists()
             reloadLinks()
             fetchCovers()
-            if let added {
-                syncStatus = added == 0 ? "Up to date" : "Added \(Format.songCount(added))"
-            } else {
-                syncStatus = "The storage couldn't be read. Try again later."
-            }
             UIApplication.shared.endBackgroundTask(background)
         }
     }
@@ -533,6 +762,8 @@ final class LibraryStore: ObservableObject {
             }
         }
         if let links { try await readLinks(chat, message: links) }
+        await sendTaps(olderThan: Date().timeIntervalSince1970 - 60)   // a tap of the last minute may still be on its way
+        try await readLiked(chat)
         relink(chatId: chat.id)
         try await readForumPlaylists(chat)
         db.run("UPDATE chats SET last_sync = ? WHERE chat_id = ?", [Date().timeIntervalSince1970, chat.id])
@@ -679,8 +910,51 @@ final class LibraryStore: ObservableObject {
         db.run("UPDATE chats SET links_remote = ? WHERE chat_id = ?", [remote, chat.id])
     }
 
+    /// liked.json from the helper: which songs have your ❤️. Read when it changes, at every sync, incremental or not:
+    /// the helper puts ❤️ on songs read long ago (a like from Yandex), which an incremental read never sees again.
+    private nonisolated func readLiked(_ chat: SyncedChat) async throws {
+        guard let message = try await TGApi.tagged(ForumFormat.likedTag, chatId: chat.id).max(by: { $0.int64("id") < $1.int64("id") }),
+              let remote = TGApi.fileOf(message: message)?.object("remote")?.string("id") else { return }
+        var stored: String?
+        db.query("SELECT liked_remote FROM chats WHERE chat_id = ?", [chat.id]) { row in stored = row.string(0) }
+        guard remote != stored else { return }
+        let path = try await TGApi.downloadRemote(remote, type: "fileTypeDocument")
+        guard let data = FileManager.default.contents(atPath: path), let liked = ForumFormat.liked(data) else { return }
+        applyLiked(liked, chatId: chat.id)
+        db.run("UPDATE chats SET liked_remote = ? WHERE chat_id = ?", [remote, chat.id])
+    }
+
+    /// Marks the storage's songs as liked.json says, in its order (newest first). A ♥ tapped (or sent) here less
+    /// than `pendingFor` before liked.json was written may be missing from it: such a tap still stands, and so does
+    /// one not sent yet.
+    /// Songs without our id (#tr_) aren't in the helper's world and keep their own flag.
+    nonisolated func applyLiked(_ liked: (at: Double, uids: [String]), chatId: Int64, pendingFor: Double = 900) {
+        var pending: [String: (liked: Bool, at: Double)] = [:]
+        db.query("SELECT uid, liked, at FROM like_pending WHERE sent = 0 OR max(at, sent) > ?", [liked.at - pendingFor]) { row in
+            if let uid = row.string(0) { pending[uid] = (row.bool(1), row.double(2)) }
+        }
+        var rank: [String: Int] = [:]
+        for (position, uid) in liked.uids.enumerated() where rank[uid] == nil { rank[uid] = position }
+        var rows: [(id: String, uid: String)] = []
+        db.query("SELECT id, track_uid FROM songs WHERE chat_id = ? AND track_uid IS NOT NULL", [chatId]) { row in
+            if let id = row.string(0), let uid = row.string(1) { rows.append((id, uid)) }
+        }
+        db.transaction {
+            db.run("DELETE FROM like_pending WHERE sent > 0 AND max(at, sent) <= ?", [liked.at - pendingFor])
+            for row in rows {
+                if let tap = pending[row.uid] {
+                    db.run("UPDATE songs SET liked = ?, liked_at = ? WHERE id = ?", [tap.liked, tap.at, row.id])
+                } else if let position = rank[row.uid] {
+                    db.run("UPDATE songs SET liked = 1, liked_at = ? WHERE id = ?", [liked.at - Double(position), row.id])
+                } else {
+                    db.run("UPDATE songs SET liked = 0 WHERE id = ? AND liked = 1", [row.id])
+                }
+            }
+        }
+    }
+
     /// iTunes track id → our track id: how the catalog knows a song is in your library.
-    private(set) var itunesUids: [Int64: String] = [:]
+    @Published private(set) var itunesUids: [Int64: String] = [:]
 
     func reloadLinks() {
         load("links", { db in
@@ -882,6 +1156,9 @@ extension LibraryStore {
                                         year: row.isNull(4) ? nil : row.int(4), count: row.int(5), artwork: row.string(3), link: nil))
         }
         likedCatalog = albums
+        var tracks: Set<Int64> = []
+        db.query("SELECT track FROM catalog_likes WHERE liked = 1") { row in tracks.insert(row.int64(0)) }
+        likedCatalogTracks = tracks
     }
 
     func isLiked(_ album: Catalog.Album) -> Bool {
@@ -924,10 +1201,45 @@ extension LibraryStore {
     }
 
     /// Off this phone only: the album (or the whole artist) stays in Telegram; Account → Hidden brings it back.
-    func hide(_ album: Album) {
-        songs(in: .album(album.id)).forEach { removeDownload($0.id) }
+    /// Hiding deletes the album's downloads; it isn't offered while a request for the album is still at work.
+    @discardableResult
+    func hide(_ album: Album) -> Bool {
+        guard albumStillInStorage(album) else {
+            ToastCenter.shared.show(.failed, String(localized: "Couldn't hide the album"),
+                                    String(localized: "It is no longer in the current storage."))
+            return false
+        }
+        guard !RequestStore.shared.isActive(album: album.itunesId) else {
+            ToastCenter.shared.show(.failed, String(localized: "The request is still in progress"),
+                                    String(localized: "Hiding and deleting are available after it finishes."))
+            return false
+        }
+        let songs = songs(in: .album(album.id))
+        songs.forEach { removeDownload($0.id) }
+        PlayerController.shared.dropFromQueue(Set(songs.map(\.id)))
         db.run("INSERT OR REPLACE INTO hidden VALUES('album', ?, ?)", [album.id, album.title])
         reloadAfterHiding()
+        ToastCenter.shared.show(.done, String(localized: "Album hidden"), album.title,
+                                action: String(localized: "Show")) { [weak self] in
+            guard let self else { return }
+            self.unhide(HiddenItem(kind: "album", key: album.id, title: album.title))
+        }
+        return true
+    }
+
+    /// Off this iPhone only: the local files go, the album stays in Telegram and the library.
+    @discardableResult
+    func removeAlbumDownloads(_ album: Album) -> Bool {
+        guard albumStillInStorage(album) else {
+            ToastCenter.shared.show(.failed, String(localized: "Couldn't remove downloads"),
+                                    String(localized: "The album is no longer in the current storage."))
+            return false
+        }
+        let songs = songs(in: .album(album.id))
+        guard songs.contains(where: \.isDownloaded) else { return false }
+        songs.forEach { removeDownload($0.id) }
+        ToastCenter.shared.show(.done, String(localized: "Downloads removed"), album.title)
+        return true
     }
 
     func hide(_ artist: Artist) {
@@ -947,9 +1259,23 @@ extension LibraryStore {
     }
 
     /// For good: the album's card and songs are deleted from the storage, for every device. Songs that also sit in a
-    /// playlist topic are other messages there, so playlists keep them.
+    /// playlist topic are other messages there, so playlists keep them. A second tap while the delete is running is
+    /// ignored; the card and its downloads stay until Telegram confirms the delete.
     func deleteFromTelegram(_ album: Album) async -> Bool {
-        let chat = syncedChatId
+        guard albumStillInStorage(album) else {
+            ToastCenter.shared.show(.failed, String(localized: "Couldn't delete"),
+                                    String(localized: "The album is no longer in the current storage."))
+            return false
+        }
+        guard !RequestStore.shared.isActive(album: album.itunesId) else {
+            ToastCenter.shared.show(.failed, String(localized: "The request is still in progress"),
+                                    String(localized: "Hiding and deleting are available after it finishes."))
+            return false
+        }
+        let chat = album.chatId
+        let key = "\(chat):\(album.id)"
+        guard deletingAlbums.insert(key).inserted else { return false }
+        defer { deletingAlbums.remove(key) }
         var messages: [Int64] = [], songIds: [String] = []
         db.query("SELECT card_message_id FROM albums WHERE chat_id = ? AND key = ?", [chat, album.id]) { row in messages.append(row.int64(0)) }
         db.query("SELECT id, message_id FROM songs WHERE chat_id = ? AND album_key = ?", [chat, album.id]) { row in
@@ -962,10 +1288,12 @@ extension LibraryStore {
             ToastCenter.shared.show(.failed, String(localized: "Couldn't delete"), TelegramService.friendly(error))
             return false
         }
+        PlayerController.shared.dropFromQueue(Set(songIds))
         removeSongs(songIds)
         db.run("DELETE FROM albums WHERE chat_id = ? AND key = ?", [chat, album.id])
         reloadLibrary()
         reloadPlaylists()
+        ToastCenter.shared.show(.done, String(localized: "Album deleted from Telegram"), album.title)
         return true
     }
 
@@ -1033,11 +1361,12 @@ struct LibraryIndex {
             if !hiddenTopics.contains(id) { artists.append(Artist(id: id, name: row.string(1) ?? "")) }
         }
         var albums: [Album] = []
-        db.query("SELECT key, title, year, kind, topic_id, cover_file, itunes_id, liked, hot FROM albums WHERE chat_id = ? ORDER BY card_message_id DESC", [chat]) { row in
+        db.query("SELECT key, title, year, kind, topic_id, cover_file, itunes_id, liked, hot, chat_id FROM albums WHERE chat_id = ? ORDER BY card_message_id DESC", [chat]) { row in
             let album = Album(id: row.string(0) ?? "", title: row.string(1) ?? "", year: row.isNull(2) ? nil : row.int(2),
                               kind: row.string(3) ?? "album", topicId: row.int64(4), coverFile: row.string(5),
                               itunesId: row.isNull(6) ? nil : row.int64(6), liked: row.bool(7),
-                              hot: Set((row.string(8) ?? "").split(separator: ",").compactMap { Int($0) }))
+                              hot: Set((row.string(8) ?? "").split(separator: ",").compactMap { Int($0) }),
+                              chatId: row.int64(9))
             if !hiddenAlbums.contains(album.id) && !hiddenTopics.contains(album.topicId) { albums.append(album) }
         }
         var songs: [Song] = []

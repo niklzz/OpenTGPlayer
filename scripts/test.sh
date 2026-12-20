@@ -1,10 +1,12 @@
 #!/bin/bash
-# Unit + snapshot tests on a simulator of their own (snapshot pictures depend on the device and iOS version),
+# Unit, snapshot and UI tests on a simulator of their own (snapshot pictures depend on the device and iOS version),
 # then the forum-format check.
 #   scripts/test.sh                 run everything
-#   scripts/test.sh --record        draw the snapshot pictures again (after a UI change that is meant)
+#   scripts/test.sh OpenTGPlayerUITests   only UI scenarios
+#   scripts/test.sh --record ScreenSnapshotTests/testPlaylist
+#     After reviewing every failed image against its reference, update this screen and rerun normally.
 #   scripts/test.sh LibraryTests    only these tests (any -only-testing name inside OpenTGPlayerTests)
-# A failed snapshot leaves reference / failure / difference PNGs in build/snapshot-failures/.
+# Compare build/snapshot-failures/ with Tests/OpenTGPlayerTests/__Snapshots__/.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -16,10 +18,24 @@ record=""
 only=()
 for arg in "$@"; do
     case "$arg" in
-        --record) record=all ;;
+        --record) record=failed ;;
+        OpenTGPlayerUITests|OpenTGPlayerUITests/*) only+=(-only-testing "$arg") ;;
         *) only+=(-only-testing "OpenTGPlayerTests/$arg") ;;
     esac
 done
+
+if [[ -n "$record" ]]; then
+    for test in "$@"; do
+        [[ "$test" == --record || "$test" == ScreenSnapshotTests/test?* ]] || {
+            echo "Only named snapshot tests can be recorded." >&2
+            exit 2
+        }
+    done
+    [[ -n "${only[0]:-}" ]] || {
+        echo "Review all variants first, then use: scripts/test.sh --record ScreenSnapshotTests/testName" >&2
+        exit 2
+    }
+fi
 
 sim=$(xcrun simctl list devices -j | python3 -c "
 import json, sys

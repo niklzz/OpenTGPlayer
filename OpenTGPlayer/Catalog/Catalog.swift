@@ -3,7 +3,7 @@ import Foundation
 /// The open catalog the app searches: Apple's iTunes Search API (no key). Only metadata and the
 /// 30-second previews Apple offers for promotion — streamed, never stored (docs/catalog-search.md).
 enum Catalog {
-    struct Track: Identifiable, Hashable {
+    struct Track: Identifiable, Hashable, Codable {
         let id: Int64          // trackId
         let albumId: Int64     // collectionId
         let title: String
@@ -19,7 +19,7 @@ enum Catalog {
         var sequence: Int? = nil   // place in its album counted straight through the discs (how the server numbers)
     }
 
-    struct Album: Identifiable, Hashable {
+    struct Album: Identifiable, Hashable, Codable {
         let id: Int64          // collectionId
         let title: String
         let artist: String
@@ -75,8 +75,16 @@ enum Catalog {
         return albums.filter { seen.insert("\(CatalogMatch.key($0.title))|\($0.artistId)").inserted }
     }
 
-    /// The album and its songs in order, numbered straight through the discs.
+    /// The album and its songs in order, numbered straight through the discs. The answer is kept on the phone:
+    /// the album page can show the saved tracklist when the catalog isn't reachable.
     static func album(_ id: Int64) async throws -> (Album, [Track]) {
+        let found = try await albumFromNetwork(id)
+        saveCachedAlbum(found.0, tracks: found.1)
+        rememberCount(id: id, count: found.1.count)
+        return found
+    }
+
+    private static func albumFromNetwork(_ id: Int64) async throws -> (Album, [Track]) {
         var rows = try await lookup(id: id, entity: "song")
         if rows.isEmpty, region != "us" {
             rows = try await query(["id": String(id), "entity": "song", "limit": "200", "country": region], path: "lookup")
@@ -90,8 +98,90 @@ enum Catalog {
         return (head, tracks)
     }
 
+    /// The album for its page: fresh from the catalog, else the last copy saved on this phone.
+    /// `fromCache`: the catalog couldn't be reached and the saved tracklist is shown.
+    static func albumForViewing(_ id: Int64) async throws -> (album: Album, tracks: [Track], fromCache: Bool) {
+        do {
+            let (album, tracks) = try await album(id)
+            return (album, tracks, false)
+        } catch {
+            if let cached = cachedAlbum(id) { return (cached.album, cached.tracks, true) }
+            throw error
+        }
+    }
+
+    /// A release with exactly this title by this artist: a candidate for a library card that has no iTunes id.
+    /// A name match never proves ownership and never joins editions ("Deluxe" stays apart). Throws when the
+    /// catalog can't be reached.
+    static func findAlbum(title: String, artist: String) async throws -> Album? {
+        guard !title.isEmpty, !artist.isEmpty else { return nil }
+        let rows = try await query(["term": "\(artist) \(title)", "entity": "album", "limit": "25"])
+        let titleKey = CatalogMatch.exactKey(title), artistKey = CatalogMatch.key(artist)
+        return rows.compactMap(album).first {
+            CatalogMatch.exactKey($0.shortTitle) == titleKey && CatalogMatch.key($0.artist) == artistKey
+        }
+    }
+
+    // MARK: Saved albums
+
+    private struct CachedAlbum: Codable {
+        let album: Album
+        let tracks: [Track]
+    }
+
+    private static let albumCacheFolder: URL = {
+        let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("CatalogAlbums", isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder
+    }()
+
+    private static func cacheURL(_ id: Int64) -> URL {
+        albumCacheFolder.appendingPathComponent("\(id).json")
+    }
+
+    /// The last saved tracklist of a catalog album, if the page was opened before.
+    static func cachedAlbum(_ id: Int64) -> (album: Album, tracks: [Track])? {
+        guard let data = try? Data(contentsOf: cacheURL(id)),
+              let cached = try? JSONDecoder().decode(CachedAlbum.self, from: data) else { return nil }
+        return (cached.album, cached.tracks)
+    }
+
+    static func saveCachedAlbum(_ album: Album, tracks: [Track]) {
+        guard let data = try? JSONEncoder().encode(CachedAlbum(album: album, tracks: tracks)) else { return }
+        try? data.write(to: cacheURL(album.id), options: .atomic)
+    }
+
+    static func forgetCachedAlbum(_ id: Int64) {
+        try? FileManager.default.removeItem(at: cacheURL(id))
+        var counts = savedCounts()
+        counts.removeValue(forKey: String(id))
+        UserDefaults.standard.set(counts, forKey: "catalogAlbumCounts")
+    }
+
+    /// The release size remembered when a catalog album was read, for the library's album cards and dialogs.
+    static func rememberCount(id: Int64, count: Int) {
+        guard id != 0, count > 0 else { return }
+        var counts = savedCounts()
+        guard counts[String(id)] != count else { return }
+        counts[String(id)] = count
+        UserDefaults.standard.set(counts, forKey: "catalogAlbumCounts")
+    }
+
+    static func cachedCount(id: Int64) -> Int? {
+        savedCounts()[String(id)]
+    }
+
+    private static func savedCounts() -> [String: Int] {
+        let raw = UserDefaults.standard.dictionary(forKey: "catalogAlbumCounts") ?? [:]
+        return raw.compactMapValues { ($0 as? NSNumber)?.intValue }
+    }
+
     /// Albums most played in this country's Apple Music right now (Apple's free RSS feed), for Home and Search.
     static func charts(limit: Int = 25) async -> [Album] {
+        #if DEBUG
+        if Fixtures.uiScenario != nil { return Fixtures.charts }   // UI scenarios never reach the network
+        #endif
         for country in [region, "us"] {
             guard let url = URL(string: "https://rss.marketingtools.apple.com/api/v2/\(country)/music/most-played/\(limit)/albums.json"),
                   let (data, _) = try? await URLSession.shared.data(from: url),
@@ -192,13 +282,11 @@ enum CatalogMatch {
 }
 
 extension LibraryStore {
-    /// The library album a catalog album is: its card carries the album's iTunes id, or exactly the same name by
-    /// the same artist (a card without an id). "Meteora (Deluxe Edition)" is not "Meteora": editions differ.
+    /// The library album a catalog album is, by ids only: its card carries the album's iTunes id. A same-name
+    /// card is at most a candidate for navigation (never proof of ownership), and editions stay apart.
     func ownedAlbum(_ album: Catalog.Album) -> Album? {
-        if let byId = albums.first(where: { $0.itunesId == album.id }) { return byId }
-        let title = CatalogMatch.exactKey(album.title), artist = CatalogMatch.key(album.artist)
-        return albums.first { $0.itunesId == nil && CatalogMatch.exactKey($0.title) == title
-            && CatalogMatch.key(self.artist($0.topicId)?.name ?? "") == artist }
+        guard album.id != 0 else { return nil }
+        return albums.first { $0.itunesId == album.id }
     }
 
     /// The library song a catalog song is, by ids only: our track id the helper linked to this iTunes track

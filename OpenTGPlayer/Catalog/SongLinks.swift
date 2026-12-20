@@ -100,6 +100,17 @@ final class SongLinks: ObservableObject {
         return .album(album)
     }
 
+    /// Opens a catalog album by its iTunes id (a finished request leads here): the saved tracklist when
+    /// the catalog can't be reached.
+    @MainActor static func openAlbum(id: Int64) async {
+        do {
+            let (album, _, _) = try await Catalog.albumForViewing(id)
+            shared.target = .album(album)
+        } catch {
+            ToastCenter.shared.show(.failed, String(localized: "Couldn't open the album"), TelegramService.friendly(error))
+        }
+    }
+
     /// The song's artist topic, else a topic with that name, else the catalog's page.
     static func artist(of song: Song) -> SongLink {
         let library = LibraryStore.shared
@@ -117,7 +128,9 @@ struct SongLinkView: View {
         NavigationStack {
             switch link {
             case .album(let album): CatalogAlbumView(album: album)
-            case .libraryAlbum(let key): CollectionDetailView(collection: .album(key))
+            case .libraryAlbum(let key):
+                if let album = LibraryStore.shared.album(key) { AlbumRouteView(album: album) }
+                else { CollectionDetailView(collection: .album(key)) }
             case .artist(let topic): ArtistView(topicId: topic)
             case .catalogArtist(let name): CatalogArtistView(name: name)
             }

@@ -44,7 +44,7 @@ struct ServerView: View {
                         Image(systemName: icon(request.status)).foregroundColor(color(request.status)).frame(width: 24)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(request.title).lineLimit(1)
-                            Text(request.subtitle).font(.system(size: 13)).foregroundColor(.secondaryText).lineLimit(1)
+                            Text(request.subtitle).appFont(13).foregroundColor(.secondaryText).lineLimit(1)
                         }
                         Spacer()
                         if request.status == .failed {

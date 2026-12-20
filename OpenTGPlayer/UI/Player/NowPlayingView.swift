@@ -2,8 +2,9 @@ import AVKit
 import MediaPlayer
 import SwiftUI
 
-/// The player, variant A of the v2 prototype: on the cover's colour, a big cover that eases back on pause,
-/// white controls; lyrics, queue, AirPlay and volume besides.
+/// The player (docs/mockups/v3.html): on the cover's colour, where the music plays from over a big cover that
+/// eases back on pause and swipes to the next or previous song, white controls, what plays next (or the way back
+/// from a sample); lyrics, queue, AirPlay and volume besides.
 struct NowPlayingView: View {
     @EnvironmentObject private var player: PlayerController
     @EnvironmentObject private var library: LibraryStore
@@ -11,6 +12,7 @@ struct NowPlayingView: View {
     @State private var showLyrics = false
     @State private var showQueue = false
     @State private var dragOffset: CGFloat = 0
+    @State private var coverOffset: CGFloat = 0
     @State private var playlistTarget: Song?
     @State private var link: SongLink?   // the song's album or artist, over the player
     @ObservedObject private var requests = RequestStore.shared
@@ -29,13 +31,7 @@ struct NowPlayingView: View {
         .gesture(
             DragGesture(minimumDistance: 12)
                 .onChanged { value in dragOffset = max(0, value.translation.height) }
-                .onEnded { value in
-                    if value.translation.height > 140 || value.predictedEndTranslation.height > 380 {
-                        dismiss()
-                    } else {
-                        withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { dragOffset = 0 }
-                    }
-                },
+                .onEnded(closeDragEnded),
             // While lyrics scroll, only the handle at the top closes the player.
             including: showLyrics ? .subviews : .all
         )
@@ -48,18 +44,14 @@ struct NowPlayingView: View {
     private func content(_ song: Song) -> some View {
         let liked = library.isLiked(song.id)
         VStack(spacing: 0) {
-            Capsule()
-                .fill(Color.white.opacity(0.35))
-                .frame(width: 38, height: 5)
-                .padding(.top, 10)
-                .padding(.bottom, 18)
-                .onTapGesture { dismiss() }
+            topBar(song)
+                .padding(.top, 6)
+                .padding(.bottom, 12)
 
             if showLyrics {
                 HStack(spacing: 12) {
                     ArtworkView(url: song.artworkURL, size: 56, corner: 6)
-                    titleBlock(song)
-                    likeButton(song, liked: liked)
+                    titleBlock(song, liked: liked)
                 }
                 .padding(.bottom, 8)
                 LyricsView(song: song, clock: player.clock)
@@ -70,21 +62,17 @@ struct NowPlayingView: View {
                     .scaleEffect(player.isPlaying ? 1 : 0.86)
                     .shadow(color: .black.opacity(0.35), radius: 24, y: 12)
                     .animation(.spring(response: 0.45, dampingFraction: 0.8), value: player.isPlaying)
+                    .offset(x: coverOffset)
                     .padding(.horizontal, 6)
+                    .layoutPriority(-1)   // big text: the cover gives way first, the names and controls keep their size
+                    .accessibilityLabel(Text(String(localized: "Cover of \(song.album.isEmpty ? song.title : song.album)")))
+                    .contentShape(Rectangle())
+                    .gesture(coverSwipe)
+                    .accessibilityAction(named: Text("Next Song")) { player.next() }
+                    .accessibilityAction(named: Text("Previous Song")) { player.previous() }
                 Spacer(minLength: 0)
-                HStack(spacing: 12) {
-                    titleBlock(song)
-                    likeButton(song, liked: liked)
-                    Menu {
-                        SongMenuItems(song: song, onAddToPlaylist: { playlistTarget = $0 }, onLink: { link = $0 })
-                    } label: {
-                        Image(systemName: "ellipsis")
-                            .font(.system(size: 17, weight: .bold))
-                            .frame(width: 32, height: 32)
-                            .background(Circle().fill(Color.white.opacity(0.14)))
-                    }
-                }
-                .padding(.bottom, 18)
+                titleBlock(song, liked: liked)
+                    .padding(.bottom, 18)
             }
 
             if let error = player.errorText {
@@ -102,15 +90,8 @@ struct NowPlayingView: View {
                 .padding(.vertical, 18)
             VolumeSlider()
                 .frame(height: 34)
-            if player.queue.count > 1 {
-                Button { showQueue = true } label: {
-                    Text("\(player.index + 1) of \(player.queue.count) in queue")
-                        .font(.system(size: 12))
-                        .foregroundColor(Color.white.opacity(0.55))
-                }
-                .buttonStyle(.plain)
+            upNext(song)
                 .padding(.top, 4)
-            }
             bottomRow
                 .padding(.top, 8)
                 .padding(.bottom, 8)
@@ -119,62 +100,179 @@ struct NowPlayingView: View {
         .padding(.horizontal, 26)
     }
 
-    private func titleBlock(_ song: Song) -> some View {
+    /// Close, where the music plays from (an album, a playlist; "Sample · 30 s"), and the song's menu.
+    private func topBar(_ song: Song) -> some View {
+        HStack(spacing: 12) {
+            Button { dismiss() } label: {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 18, weight: .semibold))
+                    .frame(width: 44, height: 44)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Close Player")
+            Text(song.isSample ? String(localized: "Sample · 30 s") : player.source ?? "")
+                .appFont(13, .semibold)
+                .foregroundColor(Color.white.opacity(0.75))
+                .lineLimit(1)
+                .frame(maxWidth: .infinity)
+                .accessibilityIdentifier("playerSource")
+            Menu {
+                SongMenuItems(song: song, onAddToPlaylist: { playlistTarget = $0 }, onLink: { link = $0 })
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 17, weight: .bold))
+                    .frame(width: 32, height: 32)
+                    .background(Circle().fill(Color.white.opacity(0.14)))
+                    .frame(width: 44, height: 44)
+            }
+            .accessibilityLabel("More")
+        }
+    }
+
+    /// Under the controls: the way back from a sample, else what plays next, which opens the queue.
+    @ViewBuilder
+    private func upNext(_ song: Song) -> some View {
+        if song.isSample, let back = player.returnSong {
+            Button { player.returnFromSample() } label: {
+                Label(String(localized: "Return to \(back.title)"), systemImage: "arrow.uturn.backward")
+                    .appFont(14, .semibold)
+                    .lineLimit(1)
+                    .frame(minHeight: 44)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("returnFromSample")
+        } else {
+            Button { showQueue = true } label: {
+                Text(player.upcoming.first.map { String(localized: "Next · \($0.song.title)") } ?? String(localized: "Queue is empty"))
+                    .appFont(13)
+                    .foregroundColor(Color.white.opacity(0.6))
+                    .lineLimit(1)
+                    .frame(minHeight: 44)
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Opens the queue")
+            .accessibilityIdentifier("upNext")
+        }
+    }
+
+    /// Down far enough closes the player, else it springs back.
+    private func closeDragEnded(_ value: DragGesture.Value) {
+        if value.translation.height > 140 || value.predictedEndTranslation.height > 380 {
+            dismiss()
+        } else {
+            withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { dragOffset = 0 }
+        }
+    }
+
+    /// Sideways over the cover: left for the next song, right for the previous one. Down still closes the
+    /// player (the cover's gesture takes the drag from the page's).
+    private var coverSwipe: some Gesture {
+        DragGesture(minimumDistance: 16)
+            .onChanged { value in
+                if abs(value.translation.width) > abs(value.translation.height) {
+                    coverOffset = value.translation.width * 0.5
+                } else {
+                    dragOffset = max(0, value.translation.height)
+                }
+            }
+            .onEnded { value in
+                let width = value.translation.width
+                if abs(width) > abs(value.translation.height) {
+                    if abs(width) > 70 {
+                        if width < 0 {
+                            if player.hasNext { player.next() }
+                        } else {
+                            player.previous()
+                        }
+                    }
+                    withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { coverOffset = 0; dragOffset = 0 }
+                } else {
+                    closeDragEnded(value)
+                }
+            }
+    }
+
+    /// The title the whole width; under it the artist and the album, with ♥ (and ⊕ on a sample) beside them
+    /// (docs/mockups/sample-like.html).
+    private func titleBlock(_ song: Song, liked: Bool) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 6) {
                 Text(song.title)
-                    .font(.system(size: 22, weight: .semibold))
+                    .appFont(22, .semibold)
                     .lineLimit(1)
                 if song.isSample { SampleTag() }
             }
-            // The artist and the album open their pages (yours, else the catalog's).
-            Button { SongLinks.go(.artist, from: song) { link = $0 } } label: {
-                Text(song.displayArtist).font(.system(size: 20)).foregroundColor(Color.white.opacity(0.62)).lineLimit(1)
-            }
-            .buttonStyle(.plain)
-            if !song.album.isEmpty {
-                Button { SongLinks.go(.album, from: song) { link = $0 } } label: {
-                    Text(song.album).font(.system(size: 15)).foregroundColor(Color.white.opacity(0.5)).lineLimit(1)
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    // The artist and the album open their pages (yours, else the catalog's).
+                    Button { SongLinks.go(.artist, from: song) { link = $0 } } label: {
+                        Text(song.displayArtist).appFont(20).foregroundColor(Color.white.opacity(0.62)).lineLimit(1)
+                    }
+                    .buttonStyle(.plain)
+                    if !song.album.isEmpty {
+                        Button { SongLinks.go(.album, from: song) { link = $0 } } label: {
+                            Text(song.album).appFont(15).foregroundColor(Color.white.opacity(0.5)).lineLimit(1)
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
-                .buttonStyle(.plain)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                likeButton(song, liked: liked)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    /// ♡; on a sample it adds the song to the TG library, with the song's state beside it (⊕, waiting, TG cloud).
+    /// ♡ on your song. On a sample ♡ too (the helper keeps the like and brings the song in, already liked), and ⊕
+    /// beside it asks for it in the TG library, with its state there (waiting, TG cloud).
     @ViewBuilder
     private func likeButton(_ song: Song, liked: Bool) -> some View {
         if let sample = song.sample {
-            let state = OwnedState.of(sample, library: library, requests: requests)
-            let added: Bool = {
-                switch state {
-                case .missing, .requested(.failed): return false
-                default: return true
+            if library.storage != nil {
+                HStack(spacing: 8) {
+                    heartButton(liked: library.isLiked(sample)) { library.toggleLike(sample) }
+                    sampleLikeButton(sample)
                 }
-            }()
-            StateBadge(state: state)
-            Button { if !added { requests.request(sample: sample) } } label: {
-                Image(systemName: added ? "heart.fill" : "heart")
+            }
+        } else {
+            heartButton(liked: liked) { library.toggleLike(song.id) }
+        }
+    }
+
+    @ViewBuilder
+    private func sampleLikeButton(_ sample: Catalog.Track) -> some View {
+        let state = OwnedState.of(sample, library: library, requests: requests)
+        let added: Bool = {
+            switch state {
+            case .missing, .requested(.failed): return false
+            default: return true
+            }
+        }()
+        if added {
+            StateBadge(state: state)   // waiting, then the TG cloud
+                .frame(width: 44, height: 44)
+        } else {
+            Button { requests.request(sample: sample) } label: {
+                Image(systemName: "plus")
                     .font(.system(size: 18, weight: .semibold))
                     .foregroundColor(.white)
                     .frame(width: 36, height: 36)
                     .background(Circle().fill(Color.white.opacity(0.14)))
+                    .frame(width: 44, height: 44)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Add to TG Library")
-        } else {
-            libraryLikeButton(song, liked: liked)
         }
     }
 
-    private func libraryLikeButton(_ song: Song, liked: Bool) -> some View {
-        Button { library.toggleLike(song.id) } label: {
+    private func heartButton(liked: Bool, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
             Image(systemName: liked ? "heart.fill" : "heart")
                 .font(.system(size: 18, weight: .semibold))
                 .foregroundColor(.white)
                 .frame(width: 36, height: 36)
                 .background(Circle().fill(Color.white.opacity(0.14)))
+                .tapTarget()
         }
         .buttonStyle(.plain)
         .accessibilityLabel(liked ? "Unlike" : "Like")
@@ -191,8 +289,9 @@ struct NowPlayingView: View {
         HStack {
             Spacer()
             Button { player.previous() } label: {
-                Image(systemName: "backward.fill").font(.system(size: 36))
+                Image(systemName: "backward.fill").font(.system(size: 36)).tapTarget()
             }
+            .accessibilityLabel("Previous Song")
             Spacer()
             Button { player.togglePlay() } label: {
                 ZStack {
@@ -205,10 +304,12 @@ struct NowPlayingView: View {
                 }
                 .frame(width: 70, height: 70)
             }
+            .accessibilityLabel(player.isPlaying ? "Pause" : "Play")
             Spacer()
             Button { player.next() } label: {
-                Image(systemName: "forward.fill").font(.system(size: 36))
+                Image(systemName: "forward.fill").font(.system(size: 36)).tapTarget()
             }
+            .accessibilityLabel("Next Song")
             .disabled(!player.hasNext)
             .opacity(player.hasNext ? 1 : 0.4)
             Spacer()
@@ -218,31 +319,40 @@ struct NowPlayingView: View {
 
     private var bottomRow: some View {
         HStack {
-            toggle(icon: "shuffle", on: player.shuffle) { player.toggleShuffle() }
+            toggle("Shuffle", icon: "shuffle", on: player.shuffle) { player.toggleShuffle() }
             Spacer()
-            toggle(icon: showLyrics ? "quote.bubble.fill" : "quote.bubble", on: showLyrics) {
+            toggle("Lyrics", icon: showLyrics ? "quote.bubble.fill" : "quote.bubble", on: showLyrics) {
                 withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) { showLyrics.toggle() }
             }
             Spacer()
-            RoutePicker().frame(width: 36, height: 36)
+            RoutePicker().frame(width: 44, height: 44)
+                .accessibilityLabel("AirPlay")
             Spacer()
-            toggle(icon: "list.bullet", on: false) { showQueue = true }
+            toggle("Queue", icon: "list.bullet", on: nil) { showQueue = true }
             Spacer()
-            toggle(icon: player.repeatMode == .one ? "repeat.1" : "repeat", on: player.repeatMode != .off) {
+            toggle("Repeat", icon: player.repeatMode == .one ? "repeat.1" : "repeat", on: player.repeatMode != .off,
+                   value: player.repeatMode == .one ? "One song" : player.repeatMode == .all ? "All" : "Off") {
                 player.cycleRepeat()
             }
         }
     }
 
-    private func toggle(icon: String, on: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+    /// A round icon button of the bottom row; `on` nil: a plain button, not a switch. VoiceOver reads the name and
+    /// whether it's on (or `value`, for repeat's three states).
+    private func toggle(_ name: LocalizedStringKey, icon: String, on: Bool?, value: LocalizedStringKey? = nil,
+                        action: @escaping () -> Void) -> some View {
+        let lit = on ?? true
+        return Button(action: action) {
             Image(systemName: icon)
                 .font(.system(size: 18, weight: .semibold))
-                .foregroundColor(on ? .white : Color.white.opacity(0.45))
+                .foregroundColor(on == false ? Color.white.opacity(0.45) : .white)
                 .frame(width: 36, height: 36)
-                .background(Circle().fill(on ? Color.white.opacity(0.14) : Color.clear))
+                .background(Circle().fill(on == true ? Color.white.opacity(0.14) : Color.clear))
+                .tapTarget()
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(Text(name))
+        .accessibilityValue(value.map { Text($0) } ?? (on == nil ? Text("") : Text(lit ? "On" : "Off")))
     }
 }
 
@@ -337,12 +447,18 @@ private struct HiddenVolumeView: UIViewRepresentable {
 
     final class Container: UIView {
         let view = MPVolumeView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
+        /// MPVolumeView lays its own slider out ~40 pt wide whatever its frame, and the knob's shadow ignored the
+        /// 0.01 alpha: a shade moving along the first tenth of our slider. One clipped point draws nothing outside.
+        private let clip = UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
 
         override init(frame: CGRect) {
             super.init(frame: frame)
             view.alpha = 0.01   // hidden or alpha 0 counts as off screen: iOS would show its HUD again
             view.isUserInteractionEnabled = false
-            addSubview(view)
+            clip.clipsToBounds = true
+            clip.isUserInteractionEnabled = false
+            clip.addSubview(view)
+            addSubview(clip)
         }
 
         required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
@@ -371,21 +487,53 @@ struct RoutePicker: UIViewRepresentable {
     func updateUIView(_ uiView: AVRoutePickerView, context: Context) {}
 }
 
-/// What plays next.
+/// What plays next (docs/mockups/v3.html): the current song pinned on top, then the songs still to come. Each of
+/// those moves (drag the row after a long press, or the handle's menu) and goes (−, a swipe); Clear empties the
+/// rest. The last removal or clearing can be undone. Played songs aren't listed.
 struct QueueSheet: View {
     @EnvironmentObject private var player: PlayerController
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
+        let upcoming = Array(player.upcoming)
         NavigationStack {
             List {
-                ForEach(Array(player.queue.enumerated()), id: \.offset) { offset, song in
-                    Button { player.play(at: offset) } label: {
-                        SongRow(song: song, isCurrent: offset == player.index)
+                if let current = player.current {
+                    Section {
+                        Button { dismiss() } label: {
+                            SongRow(song: current, isCurrent: true)
+                        }
+                        .buttonStyle(.plain)
+                        .listRowBackground(Color.bg)
+                        .accessibilityHint("Back to the player")
+                    } header: {
+                        Text("Now Playing")
                     }
-                    .buttonStyle(.plain)
-                    .listRowBackground(Color.bg)
-                    .listRowSeparatorTint(Color.hairline)
+                }
+                Section {
+                    ForEach(Array(upcoming.enumerated()), id: \.element.id) { offset, entry in
+                        row(entry, at: offset, count: upcoming.count)
+                    }
+                    .onMove { player.moveUpcoming(from: $0, to: $1) }
+                    .onDelete { player.removeUpcoming(at: $0) }
+                    if upcoming.isEmpty {
+                        Text("No more songs")
+                            .foregroundColor(.fg2)
+                            .frame(maxWidth: .infinity)
+                            .listRowBackground(Color.bg)
+                            .accessibilityIdentifier("queueEmpty")
+                    }
+                } header: {
+                    HStack {
+                        Text("Next · \(upcoming.count)")
+                        Spacer()
+                        if !upcoming.isEmpty {
+                            Button("Clear") { player.clearUpcoming() }
+                                .appFont(13, .semibold)
+                                .textCase(nil)
+                                .accessibilityIdentifier("clearQueue")
+                        }
+                    }
                 }
             }
             .darkList()
@@ -394,8 +542,85 @@ struct QueueSheet: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
+            .safeAreaInset(edge: .bottom) { undoBar }
+            .animation(.spring(response: 0.3, dampingFraction: 0.85), value: player.undoState != nil)
         }
         .presentationDetents([.medium, .large])
+    }
+
+    private func row(_ entry: QueueEntry, at offset: Int, count: Int) -> some View {
+        HStack(spacing: 4) {
+            // Only what tells the songs apart (docs/mockups/v3.html): room for the title next to − and the handle.
+            Button { player.play(entry: entry.id) } label: {
+                HStack(spacing: 12) {
+                    ArtworkView(url: entry.song.artworkURL, size: 44, corner: 6)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(entry.song.title).appFont(16).foregroundColor(.fg).lineLimit(1)
+                        Text(entry.song.displayArtist).appFont(13).foregroundColor(.fg2).lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .frame(minHeight: 58)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            Button { player.removeUpcoming(at: [offset]) } label: {
+                Image(systemName: "minus.circle")
+                    .font(.system(size: 18))
+                    .foregroundColor(.fg2)
+                    .frame(width: 44, height: 44)
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel(String(localized: "Remove \(entry.song.title)"))
+            .accessibilityIdentifier("remove-\(offset)")
+            Menu {
+                if offset > 0 {
+                    Button { player.moveUpcoming(from: [offset], to: offset - 1) } label: {
+                        Label("Move Up", systemImage: "arrow.up")
+                    }
+                }
+                if offset < count - 1 {
+                    Button { player.moveUpcoming(from: [offset], to: offset + 2) } label: {
+                        Label("Move Down", systemImage: "arrow.down")
+                    }
+                }
+                Button(role: .destructive) { player.removeUpcoming(at: [offset]) } label: {
+                    Label("Remove from Queue", systemImage: "minus.circle")
+                }
+            } label: {
+                Image(systemName: "line.3.horizontal")
+                    .font(.system(size: 17))
+                    .foregroundColor(.fg2)
+                    .frame(width: 44, height: 44)
+            }
+            .accessibilityLabel(String(localized: "Move \(entry.song.title)"))
+            .accessibilityIdentifier("move-\(offset)")
+        }
+        .listRowBackground(Color.bg)
+        .listRowSeparatorTint(Color.hairline)
+        .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 6))
+    }
+
+    @ViewBuilder
+    private var undoBar: some View {
+        if let undo = player.undoState {
+            HStack {
+                Text(undo.cleared ? "Queue cleared" : "Song removed")
+                    .appFont(14, .semibold)
+                    .foregroundColor(.fg)
+                Spacer()
+                Button("Undo") { player.undoQueueChange() }
+                    .appFont(15, .semibold)
+                    .frame(minHeight: 44)
+                    .accessibilityIdentifier("undoQueue")
+            }
+            .padding(.horizontal, 16)
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.mini))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color.hairline, lineWidth: 0.5))
+            .padding(.horizontal, 12)
+            .padding(.bottom, 8)
+            .transition(.move(edge: .bottom).combined(with: .opacity))
+        }
     }
 }
 

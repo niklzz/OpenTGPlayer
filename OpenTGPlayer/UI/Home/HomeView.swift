@@ -24,6 +24,7 @@ struct HomeView: View {
     var openSearch: () -> Void = {}
     var recommendations: [HomeRecommendation] = HomeRecommendation.current
     var loadCharts: () async -> [Catalog.Album] = { await Catalog.charts() }
+    var now: () -> Date = Date.init   // snapshot tests pin the hour, or the greeting changes with the clock
 
     @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var telegram: TelegramService
@@ -89,7 +90,7 @@ struct HomeView: View {
     }
 
     private var greeting: LocalizedStringKey {
-        switch Calendar.current.component(.hour, from: Date()) {
+        switch Calendar.current.component(.hour, from: now()) {
         case 0..<6: return "Good night"
         case 6..<12: return "Good morning"
         case 12..<18: return "Good afternoon"

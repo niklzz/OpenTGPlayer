@@ -94,15 +94,19 @@ final class ScreenSnapshotTests: XCTestCase {
         PlayerController.loadsMedia = Fixtures.uiScenario == nil
     }
 
+    /// 19:00 on a fixed day: "Good evening" whenever the tests run.
+    static let evening = Calendar.current.date(bySettingHour: 19, minute: 0, second: 0, of: Date(timeIntervalSince1970: 1_765_000_000))!
+
     func testHome() async {
         let library = Fixtures.library()
-        await snap(NavigationStack { HomeView(recommendations: Fixtures.recommendations, loadCharts: { Fixtures.charts }) },
+        await snap(NavigationStack { HomeView(recommendations: Fixtures.recommendations, loadCharts: { Fixtures.charts }, now: { Self.evening }) },
                    library: library)
     }
 
     /// No history, no suggestions, no chart: those shelves are left out without a gap.
     func testHomeEmpty() async {
-        await snap(NavigationStack { HomeView(recommendations: [], loadCharts: { [] }) }, library: Fixtures.library(empty: true))
+        await snap(NavigationStack { HomeView(recommendations: [], loadCharts: { [] }, now: { Self.evening }) },
+                   library: Fixtures.library(empty: true))
     }
 
     func testNowPlayingSample() async {

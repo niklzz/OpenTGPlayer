@@ -183,12 +183,12 @@ final class RequestStore: ObservableObject {
     }
 
     /// An album liked (or unliked) in the app: the server puts the like into your services (Yandex, YouTube Music…).
+    /// Kept until Telegram takes it (LibraryStore.queueCommand): no server yet or no network, it goes out later.
     func sendLike(artist: String, album: String, year: Int?, itunes: Int64?, like: Bool) {
-        let topics = library.serverTopics
-        guard topics.orders != 0, !artist.isEmpty else { return }   // no server yet: the like stays in the app
+        guard !artist.isEmpty else { return Log.error("like", "album «\(album)»: no artist, its like can't be sent") }
         let text = "\(like ? "#tmlike" : "#tmunlike")\nalbum: \(artist) — \(album)\(year.map { " (\($0))" } ?? "")"
             + (itunes.map { "\nitunes: \($0)" } ?? "")
-        Task { _ = try? await TGApi.sendText(text, chatId: topics.chat, topicId: topics.orders) }
+        library.queueCommand(key: "album:" + (itunes.map(String.init) ?? "\(artist) — \(album)"), text)
     }
 
     /// Asks the server to try a failed request again: the "повтор" reply it understands.

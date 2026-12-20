@@ -111,6 +111,26 @@ final class LibraryTests: XCTestCase {
         XCTAssertEqual(OwnedState.of(war, library: library, requests: RequestStore.shared), .missing)
     }
 
+    @MainActor
+    func testAlbumLikeWaitsInTheOutboxUntilTelegramTakesIt() async {
+        final class Sent { var texts: [String] = [] }
+        let sent = Sent()
+        let path = databaseWithNumbTwice()
+        let library = LibraryStore(path: path, readAllNow: true)
+        library.sendCommand = { _, _, text in sent.texts.append(text) }
+        library.queueCommand(key: "album:528435845", "#tmlike\nalbum: Linkin Park — Meteora (2003)\nitunes: 528435845")
+        await library.sendTaps(olderThan: .infinity)          // no server yet: kept, not lost
+        XCTAssertEqual(sent.texts, [])
+        library.queueCommand(key: "album:528435845", "#tmunlike\nalbum: Linkin Park — Meteora (2003)\nitunes: 528435845")
+        SQLiteDB(path: path).run("UPDATE chats SET orders_topic = 7")
+        library.sendCommand = { _, _, _ in throw URLError(.notConnectedToInternet) }
+        await library.sendTaps(olderThan: .infinity)          // no network: still kept
+        library.sendCommand = { _, _, text in sent.texts.append(text) }
+        await library.sendTaps(olderThan: .infinity)
+        await library.sendTaps(olderThan: .infinity)
+        XCTAssertEqual(sent.texts, ["#tmunlike\nalbum: Linkin Park — Meteora (2003)\nitunes: 528435845"])   // the newer one, once
+    }
+
     func testSearchIsCaseInsensitiveInCyrillicAndNeedsEveryWord() {
         let library = Fixtures.library()
         // The album's title is searched too: every song of "Группа крови" matches.

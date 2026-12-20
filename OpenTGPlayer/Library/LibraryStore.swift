@@ -124,6 +124,8 @@ final class LibraryStore: ObservableObject {
         db.exec("ALTER TABLE like_pending ADD COLUMN sent REAL DEFAULT 1")
         // ♥ on a catalog song not in the storage (a sample): kept here, the helper keeps it too (#tmtracklike catalog:).
         db.exec("CREATE TABLE IF NOT EXISTS catalog_likes(track INTEGER PRIMARY KEY, liked INTEGER, at REAL, sent REAL DEFAULT 0, command TEXT)")
+        // Other commands for the helper (an album's like) until Telegram took them: key = what a newer one replaces.
+        db.exec("CREATE TABLE IF NOT EXISTS outbox(key TEXT PRIMARY KEY, at REAL, command TEXT)")
         db.exec("ALTER TABLE albums ADD COLUMN cover_uid TEXT")
         db.exec("ALTER TABLE albums ADD COLUMN hot TEXT")         // "3,7,13": the card's popular tracks   // the card photo's unique_id: stable, unlike cover_remote
         var version = 0
@@ -448,12 +450,17 @@ final class LibraryStore: ObservableObject {
         db.query("SELECT uid, liked, at FROM like_pending WHERE sent = 0 AND at < ?", [limit]) { row in
             if let uid = row.string(0) {
                 taps.append((row.double(2), ForumFormat.trackLike(uid: uid, like: row.bool(1), at: row.double(2)),
-                             "UPDATE like_pending SET sent = ? WHERE uid = ? AND at = ?", uid))
+                             "UPDATE like_pending SET sent = ?1 WHERE uid = ?2 AND at = ?3", uid))
             }
         }
         db.query("SELECT track, at, command FROM catalog_likes WHERE sent = 0 AND at < ?", [limit]) { row in
             if let text = row.string(2) {
-                taps.append((row.double(1), text, "UPDATE catalog_likes SET sent = ? WHERE track = ? AND at = ?", String(row.int64(0))))
+                taps.append((row.double(1), text, "UPDATE catalog_likes SET sent = ?1 WHERE track = ?2 AND at = ?3", String(row.int64(0))))
+            }
+        }
+        db.query("SELECT key, at, command FROM outbox WHERE at < ?", [limit]) { row in
+            if let key = row.string(0), let text = row.string(2) {
+                taps.append((row.double(1), text, "DELETE FROM outbox WHERE ?1 > 0 AND key = ?2 AND at = ?3", key))
             }
         }
         for tap in taps.sorted(by: { $0.at < $1.at }) {
@@ -465,6 +472,14 @@ final class LibraryStore: ObservableObject {
                 return
             }
         }
+    }
+
+    /// A command for the helper that must not be lost (an album's like): kept until Telegram takes it, sent now and
+    /// again at each sync. A newer one with the same key replaces an unsent older one.
+    func queueCommand(key: String, _ text: String) {
+        let now = Date().timeIntervalSince1970
+        db.run("INSERT OR REPLACE INTO outbox(key, at, command) VALUES(?, ?, ?)", [key, now, text])
+        Task { await sendTaps(olderThan: now + 1) }
     }
 
     /// The library song a catalog song is (ownedSong); a Deezer one, with no iTunes ids, by its names.
@@ -1172,7 +1187,9 @@ extension LibraryStore {
         db.query("SELECT card_message_id FROM albums WHERE chat_id = ? AND key = ?", [syncedChatId, album.id]) { row in card = row.int64(0) }
         db.run("UPDATE albums SET liked = ? WHERE chat_id = ? AND key = ?", [liked, syncedChatId, album.id])
         if let position = albums.firstIndex(where: { $0.id == album.id }) { albums[position].liked = liked }
-        let chat = syncedChatId, artist = artist(album.topicId)?.name ?? ""
+        // The artist topic's name; an album without one in the list (a single put elsewhere) by its songs' artist.
+        let chat = syncedChatId
+        let artist = artist(album.topicId)?.name ?? songs(in: .album(album.id)).first?.artist ?? ""
         Task {
             if card != 0 { try? await TGApi.react(chatId: chat, messageId: card, emoji: Self.heart, on: liked) }
         }

@@ -317,7 +317,7 @@ struct SearchView: View {
         }
         if showAlbums && scope != .all {
             ForEach(mineAlbums) { album in
-                NavigationLink { AlbumRouteView(album: album) } label: {
+                ZoomLink { AlbumRouteView(album: album) } label: {
                     ResultRow(title: album.title,
                               detail: String(localized: "Album · \(library.artist(album.topicId)?.name ?? "") · in your library"),
                               detailColor: .accent, cover: album.coverURL)
@@ -495,7 +495,7 @@ private struct SearchAlbumRow: View {
         let status: RequestStore.Status? = looking ? .sending : request?.status
         let kind = album.kind == "single" ? String(localized: "Single") : album.kind == "ep" ? "EP" : String(localized: "Album")
         HStack(spacing: 0) {
-            NavigationLink {
+            ZoomLink {
                 if let mine { AlbumRouteView(album: mine) } else { MatchedAlbumView(album: album) }
             } label: {
                 ResultRow(title: album.title, detail: "\(kind) · \(album.artist)", cover: album.cover)
@@ -540,6 +540,8 @@ struct ResultRow<Trailing: View>: View {
     var body: some View {
         HStack(spacing: 14) {
             ArtworkView(url: cover, size: 56, corner: round ? 28 : 4)
+                .overlay { if current { PlayingBars(corner: 4) } }
+                .zoomSource(corner: 4)
             VStack(alignment: .leading, spacing: 3) {
                 Text(title).appFont(17).foregroundColor(current ? .accent : .fg).lineLimit(1)
                 Text(detail).appFont(14).foregroundColor(detailColor).lineLimit(1)

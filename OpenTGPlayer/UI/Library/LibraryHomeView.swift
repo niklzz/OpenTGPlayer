@@ -424,7 +424,7 @@ struct LibraryHomeView: View {
     // MARK: Rows and tiles
 
     private func entryLink<Content: View>(_ entry: LibraryEntry, @ViewBuilder label: () -> Content) -> some View {
-        NavigationLink {
+        ZoomLink(zooms: entry.kind != .artist && entry.collection != .all) {
             // Opened from Downloaded, a page starts narrowed to the phone (an album keeps its rows, plays the subset).
             if let catalog = entry.catalog {
                 CatalogAlbumView(album: catalog)
@@ -658,6 +658,7 @@ private struct EntryCover: View {
         .overlay(alignment: .bottomTrailing) {
             if let state = entry.state { AlbumBadge(state: state, size: size == nil ? 21 : 14).padding(size == nil ? 5 : 2) }
         }
+        .zoomSource(corner: corner)
     }
 
     private func cell(_ index: Int) -> some View {

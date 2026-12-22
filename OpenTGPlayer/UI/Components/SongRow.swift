@@ -31,6 +31,7 @@ struct SongRow: View {
             }
             if showArtwork {
                 ArtworkView(url: song.artworkURL, size: 44, corner: 6)
+                    .overlay { if isCurrent { PlayingBars(corner: 6) } }
             }
             HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -245,10 +246,17 @@ struct HeartButton: View {
     let liked: Bool
     var size: CGFloat = 18
     let action: () -> Void
+    @State private var beats = 0
 
     var body: some View {
-        Button(action: action) {
+        Button {
+            LikeFeedback.tap(&beats, liked: liked)
+            action()
+        } label: {
             Image(systemName: liked ? "heart.fill" : "heart")
+                .contentTransition(.opacity)
+                .animation(.easeOut(duration: 0.17), value: liked)
+                .likeSwell(beats)
                 .font(.system(size: size, weight: liked ? .regular : .light))
                 .foregroundColor(liked ? .accent : .fg2)
                 .padding(size < 16 ? 0 : 6)   // small (in a song's row): no room taken beyond the icon's own

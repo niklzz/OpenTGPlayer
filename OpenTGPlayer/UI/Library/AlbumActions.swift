@@ -30,6 +30,7 @@ struct AlbumActionsBar: View {
     @State private var playlistTarget = false
     @State private var showArtist = false
     @State private var confirmation: AlbumConfirmation?
+    @State private var likeBeats = 0
     @Environment(\.dynamicTypeSize) private var typeSize
 
     private var fileSongs: [Song] { allSongs ?? songs }
@@ -183,10 +184,14 @@ struct AlbumActionsBar: View {
     private var likeButton: some View {
         let liked = album?.liked ?? catalog.map(library.isLiked) ?? false
         return Button {
+            LikeFeedback.tap(&likeBeats, liked: liked)
             if let album { library.toggleLike(album) } else if let catalog { library.toggleLike(catalog) }
         } label: {
             Image(systemName: liked ? "heart.fill" : "heart")
+                .contentTransition(.opacity)
+                .animation(.easeOut(duration: 0.17), value: liked)
                 .font(.system(size: 25, weight: .regular))
+                .likeSwell(likeBeats)
                 .foregroundColor(liked ? .accent : .fg)
                 .frame(width: 34, height: 34)
                 .tapTarget()

@@ -49,6 +49,7 @@ struct MainView: View {
     @State private var namingPlaylist = false
     @State private var newPlaylistName = ""
     @State private var searchFocus = 0
+    @Namespace private var playerZoom   // the player grows out of the mini player
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -59,6 +60,7 @@ struct MainView: View {
             }
             FloatingDock(tab: $tab, showPlayer: $showPlayer, onCreate: { showCreate = true },
                          onReselect: { stacks.popToRoot($0) })
+                .environment(\.zoomNamespace, playerZoom)
         }
         .background(Color.bg.ignoresSafeArea())
         .sheet(isPresented: $showCreate) {
@@ -93,7 +95,7 @@ struct MainView: View {
         }
         .ignoresSafeArea(.keyboard, edges: .bottom)
         .fullScreenCover(isPresented: $showPlayer) {
-            NowPlayingView()
+            NowPlayingView().zoomPage(from: playerZoom)
         }
         .sheet(item: $links.target) { SongLinkView(link: $0) }
         .alert("Download failed", isPresented: Binding(
@@ -128,10 +130,18 @@ struct MainView: View {
 /// can't pop; UIKit's pop is the one the back swipe and the back button's menu use, so SwiftUI follows it.
 final class TabStacks {
     private var stacks: [AppTab: () -> UINavigationController?] = [:]
+    private static weak var anyStack: UINavigationController?
+
+    /// How far down a navigation bar reaches, also while it's hidden; 0 outside the tabs.
+    static var barBottom: CGFloat {
+        guard let stack = anyStack, let window = stack.view.window else { return 0 }
+        return window.safeAreaInsets.top + stack.navigationBar.frame.height
+    }
 
     /// Weak: the stack holds the finder that holds this.
     func found(_ navigation: UINavigationController, for tab: AppTab) {
         stacks[tab] = { [weak navigation] in navigation }
+        Self.anyStack = navigation
     }
 
     func popToRoot(_ tab: AppTab) {

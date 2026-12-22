@@ -15,6 +15,9 @@ struct NowPlayingView: View {
     @State private var coverOffset: CGFloat = 0
     @State private var playlistTarget: Song?
     @State private var link: SongLink?   // the song's album or artist, over the player
+    @State private var likeBeats = 0
+    @Environment(\.zoomedPage) private var zoomed   // iOS drags the page down itself
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var requests = RequestStore.shared
 
     var body: some View {
@@ -33,8 +36,9 @@ struct NowPlayingView: View {
                 .onChanged { value in dragOffset = max(0, value.translation.height) }
                 .onEnded(closeDragEnded),
             // While lyrics scroll, only the handle at the top closes the player.
-            including: showLyrics ? .subviews : .all
+            including: showLyrics || zoomed ? .subviews : .all
         )
+        .keepsSidewaysMoves(zoomed)
         .sheet(item: $playlistTarget) { AddToPlaylistSheet(songs: [$0]) }
         .sheet(isPresented: $showQueue) { QueueSheet() }
         .sheet(item: $link) { SongLinkView(link: $0) }
@@ -50,29 +54,23 @@ struct NowPlayingView: View {
 
             if showLyrics {
                 HStack(spacing: 12) {
-                    ArtworkView(url: song.artworkURL, size: 56, corner: 6)
+                    coverSlot(.small, song).frame(width: 56, height: 56)
                     titleBlock(song, liked: liked)
                 }
                 .padding(.bottom, 8)
+                .transition(rises(0, in: 0.22, after: 0.12))   // on the row: inside it a transition isn't run; no offset, the cover aims here
                 LyricsView(song: song, clock: player.clock)
                     .frame(maxHeight: .infinity)
+                    .transition(rises(24, in: 0.32, after: 0.09))
             } else {
                 Spacer(minLength: 0)
-                ArtworkView(url: song.artworkURL, corner: 12, small: false)
-                    .scaleEffect(player.isPlaying ? 1 : 0.86)
-                    .shadow(color: .black.opacity(0.35), radius: 24, y: 12)
-                    .animation(.spring(response: 0.45, dampingFraction: 0.8), value: player.isPlaying)
-                    .offset(x: coverOffset)
+                coverSlot(.big, song)
                     .padding(.horizontal, 6)
                     .layoutPriority(-1)   // big text: the cover gives way first, the names and controls keep their size
-                    .accessibilityLabel(Text(String(localized: "Cover of \(song.album.isEmpty ? song.title : song.album)")))
-                    .contentShape(Rectangle())
-                    .gesture(coverSwipe)
-                    .accessibilityAction(named: Text("Next Song")) { player.next() }
-                    .accessibilityAction(named: Text("Previous Song")) { player.previous() }
                 Spacer(minLength: 0)
                 titleBlock(song, liked: liked)
                     .padding(.bottom, 18)
+                    .transition(rises(6, in: 0.22, after: 0.12))
             }
 
             if let error = player.errorText {
@@ -96,8 +94,54 @@ struct NowPlayingView: View {
                 .padding(.top, 8)
                 .padding(.bottom, 8)
         }
+        .backgroundPreferenceValue(CoverSlots.self) { slots in
+            GeometryReader { geometry in
+                if let slot = slots[showLyrics ? .small : .big] ?? slots.values.first {
+                    let place = geometry[slot]
+                    cover(song)
+                        .frame(width: place.width, height: place.height)
+                        .position(x: place.midX, y: place.midY)
+                        .animation(reduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.85), value: showLyrics)
+                }
+            }
+        }
         .foregroundColor(.white)
         .padding(.horizontal, 26)
+    }
+
+    /// The names and the lyrics make way at once and come up after the cover has set off, so nothing reads through
+    /// anything else (docs/mockups/motion.html).
+    private func rises(_ distance: CGFloat, in duration: Double, after delay: Double) -> AnyTransition {
+        guard !reduceMotion else { return .opacity }
+        return .asymmetric(insertion: .offset(y: distance).combined(with: .opacity).animation(.easeOut(duration: duration).delay(delay)),
+                           removal: .opacity.animation(.easeOut(duration: 0.1)))
+    }
+
+    /// Room for the cover. The cover itself is one view behind the page (its shadow must not fall on the names), so it
+    /// moves between the two places whole.
+    private func coverSlot(_ slot: CoverSlot, _ song: Song) -> some View {
+        Color.clear
+            .aspectRatio(1, contentMode: .fit)
+            .anchorPreference(key: CoverSlots.self, value: .bounds) { [slot: $0] }
+            .contentShape(Rectangle())
+            .gesture(coverSwipe, including: slot == .big ? .all : .subviews)
+            .accessibilityElement()
+            .accessibilityAddTraits(.isImage)
+            .accessibilityLabel(Text(String(localized: "Cover of \(song.album.isEmpty ? song.title : song.album)")))
+            .accessibilityAction(named: Text("Next Song")) { player.next() }
+            .accessibilityAction(named: Text("Previous Song")) { player.previous() }
+    }
+
+    private func cover(_ song: Song) -> some View {
+        SongCover(spot: .init(entry: player.state.current?.id ?? 0, index: player.state.index, count: player.state.entries.count,
+                               url: song.artworkURL),
+                  corner: showLyrics ? 6 : 12, slides: !showLyrics && !reduceMotion)
+            .scaleEffect(player.isPlaying || showLyrics ? 1 : 0.86)
+            .shadow(color: .black.opacity(showLyrics ? 0 : 0.35), radius: 24, y: 12)
+            .animation(.spring(response: 0.45, dampingFraction: 0.8), value: player.isPlaying)
+            .offset(x: coverOffset)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)   // its slot, in front, takes the swipes and speaks for it
     }
 
     /// Close, where the music plays from (an album, a playlist; "Sample · 30 s"), and the song's menu.
@@ -171,7 +215,7 @@ struct NowPlayingView: View {
             .onChanged { value in
                 if abs(value.translation.width) > abs(value.translation.height) {
                     coverOffset = value.translation.width * 0.5
-                } else {
+                } else if !zoomed {
                     dragOffset = max(0, value.translation.height)
                 }
             }
@@ -202,6 +246,7 @@ struct NowPlayingView: View {
                     .lineLimit(1)
                 if song.isSample { SampleTag() }
             }
+            .dissolves(on: player.state.current?.id)
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
                     // The artist and the album open their pages (yours, else the catalog's).
@@ -216,6 +261,7 @@ struct NowPlayingView: View {
                         .buttonStyle(.plain)
                     }
                 }
+                .dissolves(on: player.state.current?.id)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 likeButton(song, liked: liked)
             }
@@ -266,9 +312,15 @@ struct NowPlayingView: View {
     }
 
     private func heartButton(liked: Bool, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        Button {
+            LikeFeedback.tap(&likeBeats, liked: liked)
+            action()
+        } label: {
             Image(systemName: liked ? "heart.fill" : "heart")
+                .contentTransition(.opacity)
+                .animation(.easeOut(duration: 0.17), value: liked)
                 .font(.system(size: 18, weight: .semibold))
+                .likeSwell(likeBeats)
                 .foregroundColor(.white)
                 .frame(width: 36, height: 36)
                 .background(Circle().fill(Color.white.opacity(0.14)))
@@ -298,12 +350,13 @@ struct NowPlayingView: View {
                     if player.isLoading && !player.isPlaying {
                         ProgressView().tint(.white).scaleEffect(1.6)
                     } else {
-                        Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                        PlayPauseIcon(isPlaying: player.isPlaying)
                             .font(.system(size: 50))
                     }
                 }
                 .frame(width: 70, height: 70)
             }
+            .buttonStyle(HaloButtonStyle())
             .accessibilityLabel(player.isPlaying ? "Pause" : "Play")
             Spacer()
             Button { player.next() } label: {
@@ -353,6 +406,16 @@ struct NowPlayingView: View {
         .buttonStyle(.plain)
         .accessibilityLabel(Text(name))
         .accessibilityValue(value.map { Text($0) } ?? (on == nil ? Text("") : Text(lit ? "On" : "Off")))
+    }
+}
+
+/// Where the player's cover stands: over the names, or small beside them while the lyrics show.
+private enum CoverSlot { case big, small }
+
+private struct CoverSlots: PreferenceKey {
+    static let defaultValue: [CoverSlot: Anchor<CGRect>] = [:]
+    static func reduce(value: inout [CoverSlot: Anchor<CGRect>], nextValue: () -> [CoverSlot: Anchor<CGRect>]) {
+        value.merge(nextValue()) { $1 }
     }
 }
 

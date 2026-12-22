@@ -41,7 +41,7 @@ struct ArtistView: View {
                     ArtistShelf(title: "In Your Library") {
                         ForEach(shelves.yours) { album in CatalogAlbumLink(album: album).frame(width: 150) }
                         ForEach(shelves.onlyMine) { album in
-                            NavigationLink { AlbumRouteView(album: album) } label: { tile(album) }
+                            ZoomLink { AlbumRouteView(album: album) } label: { tile(album) }
                                 .buttonStyle(.plain)
                                 .contextMenu { albumMenu(album) }
                                 .frame(width: 150)
@@ -160,6 +160,7 @@ struct ArtistView: View {
                 .overlay(alignment: .bottomTrailing) {
                     if let state { AlbumBadge(state: state).padding(6) }
                 }
+                .zoomSource(corner: 8)
             Text(album.title)
                 .appFont(14, .semibold)
                 .foregroundColor(.fg)

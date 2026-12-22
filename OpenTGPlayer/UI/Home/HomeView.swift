@@ -65,7 +65,7 @@ struct HomeView: View {
                     ScrollView(.horizontal, showsIndicators: false) {
                         LazyHStack(alignment: .top, spacing: 12) {
                             ForEach(recommendations) { recommendation in
-                                NavigationLink { CatalogAlbumView(album: recommendation.album) } label: {
+                                ZoomLink { CatalogAlbumView(album: recommendation.album) } label: {
                                     HomeRecommendationCard(recommendation: recommendation)
                                 }
                                 .buttonStyle(.plain)
@@ -420,7 +420,7 @@ struct HomeLink<Label: View>: View {
     @EnvironmentObject private var library: LibraryStore
 
     var body: some View {
-        NavigationLink {
+        ZoomLink(zooms: !item.round) {
             if let album = item.catalog {
                 CatalogAlbumView(album: album)
             } else {
@@ -447,6 +447,7 @@ struct HomeTile: View {
                 .overlay(alignment: .bottomTrailing) {
                     if let state = item.state { AlbumBadge(state: state).padding(5) }
                 }
+                .zoomSource(corner: 8)
             VStack(alignment: item.round ? .center : .leading, spacing: 1) {
                 Text(item.title).appFont(14, .semibold).foregroundColor(.fg)
                 Text(item.state?.caption ?? item.subtitle).appFont(13)
@@ -482,6 +483,7 @@ struct HomeQuickCard: View {
                 }
             }
             .clipShape(item.round ? AnyShape(Circle()) : AnyShape(Rectangle()))
+            .zoomSource(corner: 0)
             Text(item.title).appFont(13, .semibold).foregroundColor(.fg).lineLimit(2)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -501,6 +503,7 @@ struct HomeRecommendationCard: View {
     var body: some View {
         HStack(spacing: 14) {
             ArtworkView(url: recommendation.album.artwork, size: 88, corner: 10, small: true)
+                .zoomSource(corner: 10)
                 .shadow(color: .black.opacity(0.2), radius: 8, y: 6)
             VStack(alignment: .leading, spacing: 4) {
                 Text(recommendation.reason).appFont(12).foregroundColor(.fg).opacity(0.82).lineLimit(2)

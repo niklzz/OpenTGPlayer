@@ -75,12 +75,3 @@ struct TintBackground: View {
         }
     }
 }
-
-/// Small animated bars shown next to the song that is playing.
-struct PlayingIndicator: View {
-    var body: some View {
-        Image(systemName: "speaker.wave.2.fill")
-            .font(.system(size: 13, weight: .semibold))
-            .foregroundColor(.accent)
-    }
-}

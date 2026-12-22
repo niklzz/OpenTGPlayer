@@ -79,19 +79,19 @@ struct ScenarioView: View {
     private static func makeLibrary(_ scenario: String) -> LibraryStore {
         let library = scenario == "playlist" ? Fixtures.offlinePlaylist()
             : scenario == "album" ? Fixtures.albumLibrary()
-            : scenario == "main" ? Fixtures.mainLibrary()
+            : scenario.hasPrefix("main") ? Fixtures.mainLibrary()
             : Fixtures.library(empty: !["search", "searchMine", "order", "player"].contains(scenario))
-        if scenario == "main" || scenario == "searchMine" {
+        if scenario.hasPrefix("main") || scenario == "searchMine" {
             UserDefaults.standard.removeObject(forKey: "libraryOffline")
             UserDefaults.standard.removeObject(forKey: "libraryFilter")
             UserDefaults.standard.removeObject(forKey: "searchHistory.\(Fixtures.chat)")
         }
-        if scenario == "player" { Fixtures.stagePlayer(library) }   // Road Trip: Numb at 1:01
+        if scenario == "player" || scenario == "mainPlaying" { Fixtures.stagePlayer(library) }   // Road Trip: Numb at 1:01
         return library
     }
 
     var body: some View {
-        if scenario == "main" {
+        if scenario.hasPrefix("main") {   // mainPlaying: with Numb in the mini player
             // The whole app over the fixtures: tabs, Create, the Library and Search with their own stacks.
             MainView().fixtureEnvironment(library)
         } else {

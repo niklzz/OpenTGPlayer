@@ -1,0 +1,128 @@
+import XCTest
+
+/// The moving parts still do their job: the player opens from the mini player and closes under the finger, covers open
+/// their pages and Back returns, quick taps leave nothing half way.
+@MainActor
+final class MotionUITests: XCTestCase {
+    private let app = XCUIApplication()
+
+    private func launch() {
+        continueAfterFailure = false
+        app.launchEnvironment["OPENTGPLAYER_UI_SCENARIO"] = "mainPlaying"
+        app.launchArguments = ["-AppleLanguages", "(ru)", "-AppleLocale", "ru_RU"]
+        app.launch()
+    }
+
+    private func wait(_ format: String, _ element: XCUIElement, _ message: String) {
+        let expectation = XCTNSPredicateExpectation(predicate: NSPredicate(format: format), object: element)
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation], timeout: 6), .completed, message)
+    }
+
+    private var source: XCUIElement { app.staticTexts["playerSource"] }
+    private var library: XCUIElement { app.buttons["Моя медиатека"] }
+
+    /// The player's own button: the mini player under it has some of the same names.
+    private func button(_ name: String) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label == %@", name)).allElementsBoundByIndex.first { $0.isHittable }
+            ?? app.buttons[name].firstMatch
+    }
+
+    private func openPlayer() {
+        XCTAssertTrue(app.staticTexts["miniTitle"].waitForExistence(timeout: 5), "mini player")
+        app.staticTexts["miniTitle"].tap()
+        XCTAssertTrue(source.waitForExistence(timeout: 5), "player open")
+        wait("isHittable == true", source, "player settled")
+    }
+
+    private func drag(from y: CGFloat, to end: CGFloat) {
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: y))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: end)))
+    }
+
+    func testPlayerClosesByButtonAndByDraggingTheCoverOrTheNames() {
+        launch()
+        openPlayer()
+        app.buttons["Свернуть"].tap()
+        wait("exists == false", source, "closed by the button")
+        openPlayer()
+        drag(from: 0.3, to: 0.85)   // over the cover
+        wait("exists == false", source, "closed by dragging the cover")
+        openPlayer()
+        drag(from: 0.12, to: 0.8)   // over the top bar
+        wait("exists == false", source, "closed by dragging the page")
+        XCTAssertTrue(library.isHittable, "tabs answer again")
+    }
+
+    func testSongsLyricsAndLikeSurviveQuickTaps() {
+        launch()
+        openPlayer()
+        button("Следующий трек").tap()
+        button("Следующий трек").tap()
+        wait("label CONTAINS 'Track 07'", app.buttons["upNext"], "two songs on")
+        // Swiping the cover right goes back one.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.3))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.3)))
+        wait("label CONTAINS 'A Song With'", app.buttons["upNext"], "back by a swipe")
+        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == 'Группа крови' AND identifier == ''")).allElementsBoundByIndex
+            .filter { $0.isHittable && $0.frame.height > 24 }.count, 1, "one title left on the page")
+        button("Пауза").tap()
+        button("Слушать").tap()
+        let was = button("Больше не нравится").isHittable
+        for liked in [!was, was, !was, was] {
+            button(liked ? "Нравится" : "Больше не нравится").tap()
+            XCTAssertTrue(button(liked ? "Больше не нравится" : "Нравится").isHittable, "♥ follows every tap")
+        }
+        for shown in ["Вкл.", "Выкл.", "Вкл.", "Выкл."] {   // there and back, twice
+            button("Текст").tap()
+            XCTAssertEqual(button("Текст").value as? String, shown)
+        }
+        XCTAssertTrue(app.buttons["upNext"].isHittable)
+    }
+
+    func testScrubbingAndVolumeKeepThePlayerOpen() {
+        launch()
+        openPlayer()
+        let left = app.staticTexts["1:01"]
+        XCTAssertTrue(left.exists, "at 1:01")
+        // The scrubber runs just above its times.
+        let y = left.frame.minY - 14, width = app.frame.width
+        let at = { (x: CGFloat, y: CGFloat) in self.app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: y)) }
+        at(width * 0.4, y).press(forDuration: 0.05, thenDragTo: at(width * 0.8, y))
+        wait("exists == false", left, "moved on from 1:01")
+        XCTAssertTrue(source.isHittable, "scrubbing right doesn't close the player")
+        let slider = app.sliders.firstMatch
+        at(slider.frame.midX, slider.frame.midY).press(forDuration: 0.05, thenDragTo: at(width * 0.9, slider.frame.midY))
+        XCTAssertTrue(source.waitForExistence(timeout: 2) && source.isHittable, "neither does the volume")
+        at(3, app.frame.height * 0.3).press(forDuration: 0.05, thenDragTo: at(width * 0.8, app.frame.height * 0.3))
+        XCTAssertTrue(source.waitForExistence(timeout: 2) && source.isHittable, "nor a swipe from the edge")
+        drag(from: 0.3, to: 0.85)
+        wait("exists == false", source, "down still closes it")
+    }
+
+    func testCoversOpenTheirPagesAndBackReturns() {
+        launch()
+        library.tap()
+        let entries = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'entry-playlist:' OR identifier BEGINSWITH 'entry-album:'"))
+        XCTAssertTrue(entries.firstMatch.waitForExistence(timeout: 5))
+        for kind in ["entry-playlist:", "entry-album:"] {
+            let entry = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", kind)).firstMatch
+            for _ in 0..<4 where !entry.isHittable || entry.frame.midY > app.frame.height * 0.7 { app.swipeUp() }
+            entry.tap()
+            let title = app.staticTexts["collectionTitle"].firstMatch
+            if kind == "entry-playlist:" {
+                XCTAssertTrue(title.waitForExistence(timeout: 5), "playlist title")
+                wait("isHittable == true", title, "playlist on the screen")
+            }
+            let back = app.navigationBars.buttons.allElementsBoundByIndex.first { $0.isHittable }
+            XCTAssertNotNil(back, "\(kind) page")
+            wait("isHittable == false", entry, "\(kind) page covers the list")
+            app.navigationBars.buttons.allElementsBoundByIndex.first { $0.isHittable }?.tap()
+            wait("isHittable == true", entry, "back in the list from \(kind)")
+        }
+        // Tapping the tab again also comes back.
+        entries.firstMatch.tap()
+        wait("isHittable == false", entries.firstMatch, "page open")
+        library.tap()
+        wait("isHittable == true", entries.firstMatch, "the tab goes back to its first page")
+    }
+}

@@ -260,6 +260,7 @@ struct CatalogTrackRow: View {
                     }
                     if showArtwork {
                         ArtworkView(url: track.artwork, size: 48, corner: 6)
+                            .overlay { if isCurrent(state) { PlayingBars(corner: 6) } }
                     }
                     VStack(alignment: .leading, spacing: 2) {
                         Text(track.title).appFont(16).foregroundColor(isCurrent(state) ? .accent : .fg).lineLimit(1)
@@ -663,8 +664,9 @@ struct CatalogAlbumCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
-            NavigationLink { CatalogAlbumView(album: album) } label: {
+            ZoomLink { CatalogAlbumView(album: album) } label: {
                 ArtworkView(url: album.artwork, size: width, corner: 8, small: false)
+                    .zoomSource(corner: 8)
             }
             .buttonStyle(.plain)
             VStack(alignment: .leading, spacing: 1) {
@@ -689,9 +691,10 @@ struct CatalogAlbumRow: View {
     var body: some View {
         let status = CatalogAlbumStatus.of(album, library: library, requests: requests)
         HStack(spacing: 12) {
-            NavigationLink { CatalogAlbumView(album: album) } label: {
+            ZoomLink { CatalogAlbumView(album: album) } label: {
                 HStack(spacing: 12) {
                     ArtworkView(url: album.artwork, size: 56, corner: 6)
+                        .zoomSource(corner: 6)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(album.shortTitle).appFont(16).foregroundColor(.fg).lineLimit(1)
                         Text([album.artist, album.year.map(String.init), status.note].compactMap { $0 }.joined(separator: " · "))
@@ -767,7 +770,7 @@ struct CatalogAlbumLink: View {
 
     var body: some View {
         // Always the whole album: what's yours is marked on its songs (TG cloud, downloaded arrow).
-        NavigationLink { CatalogAlbumView(album: album) } label: {
+        ZoomLink { CatalogAlbumView(album: album) } label: {
             CatalogAlbumTile(album: album)
         }
         .buttonStyle(.plain)
@@ -790,6 +793,7 @@ struct CatalogAlbumTile: View {
                 .overlay(alignment: .bottomTrailing) {
                     if let state { AlbumBadge(state: state).padding(6) }
                 }
+                .zoomSource(corner: 8)
             Text(album.shortTitle).appFont(14, .semibold).foregroundColor(.fg).lineLimit(1).padding(.top, 7)
             HStack(spacing: 0) {
                 Text(album.year.map { String($0) + (state?.caption == nil ? "" : " · ") } ?? "")

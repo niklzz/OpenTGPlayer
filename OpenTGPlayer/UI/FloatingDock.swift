@@ -82,6 +82,7 @@ struct MiniPlayerBar: View {
                             .font(.system(size: 15, weight: .medium))
                             .foregroundColor(.fg)
                             .lineLimit(1)
+                            .accessibilityIdentifier("miniTitle")
                         if song.isSample { SampleTag() }
                     }
                     Text(player.errorText ?? song.displayArtist)
@@ -123,6 +124,7 @@ struct MiniPlayerBar: View {
             .overlay(alignment: .bottom) { MiniProgress(clock: player.clock, duration: player.duration) }
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color.hairline, lineWidth: 0.5))
+            .zoomSource(corner: 14)
             .shadow(color: .black.opacity(0.2), radius: 12, y: 8)
             .contentShape(Rectangle())
             .onTapGesture(perform: onOpen)

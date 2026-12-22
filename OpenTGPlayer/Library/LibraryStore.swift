@@ -1280,7 +1280,9 @@ extension LibraryStore {
     }
 
     func hide(_ artist: Artist) {
-        songs(in: .artist(artist.id)).forEach { removeDownload($0.id) }
+        let songs = songs(in: .artist(artist.id))
+        songs.forEach { removeDownload($0.id) }
+        PlayerController.shared.dropFromQueue(Set(songs.map(\.id)))
         db.run("INSERT OR REPLACE INTO hidden VALUES('artist', ?, ?)", [String(artist.id), artist.name])
         reloadAfterHiding()
     }

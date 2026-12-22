@@ -360,6 +360,21 @@ final class SyncTests: XCTestCase {
         XCTAssertTrue(other, "someone else's request doesn't matter")
     }
 
+    /// Hidden on this iPhone: nothing of theirs plays on, nothing is asked of Telegram, and Show brings them back.
+    func testHiddenArtistLeavesTheQueueAndComesBack() async throws {
+        let library = await storeWithQueue()
+        library.hide(try XCTUnwrap(library.artist(1)))
+        XCTAssertEqual(PlayerController.shared.queue.map(\.id), [Fixtures.id(1_002)])
+        XCTAssertFalse(PlayerController.shared.isPlaying)
+        for _ in 0..<200 where library.artist(1) != nil { try? await Task.sleep(nanoseconds: 20_000_000) }
+        XCTAssertNil(library.artist(1))
+        XCTAssertEqual(deletions, 0)
+        XCTAssertEqual(songCount, 3)
+        library.unhide(LibraryStore.HiddenItem(kind: "artist", key: "1", title: "Artist 1"))
+        for _ in 0..<200 where library.artist(1) == nil { try? await Task.sleep(nanoseconds: 20_000_000) }
+        XCTAssertEqual(library.songs(in: .artist(1)).count, 2)
+    }
+
     /// The page stayed open while the storage changed: the same topic number there is somebody else.
     func testArtistOfAnotherStorageIsNotDeleted() async {
         let library = await storeWithQueue()

@@ -49,7 +49,11 @@ enum TGApi {
 
     static func send(_ request: TDObject) async throws -> TDObject {
         #if DEBUG
-        if let fakeAnswer { return try fakeAnswer(request) }
+        if let fakeAnswer {
+            let answer = try fakeAnswer(request)
+            if answer.tdType == "file" { FileHub.shared.update(answer) }
+            return answer
+        }
         #endif
         return try await TDClient.shared.send(request)
     }
@@ -194,7 +198,7 @@ enum TGApi {
         guard let file = fileOf(message: message) else {
             throw TDError(code: 404, message: "This song is no longer in the chat.")
         }
-        await FileHub.shared.update(file)
+        FileHub.shared.seed(file)
         return file
     }
 
@@ -326,7 +330,6 @@ enum TGApi {
     /// Pictures pass priority 1: TDLib gives the song that is playing (32) the connection first.
     static func downloadRemote(_ remoteId: String, type: String = "fileTypePhoto", priority: Int = 32) async throws -> String {
         let file = try await send(["@type": "getRemoteFile", "remote_file_id": remoteId, "file_type": ["@type": type]])
-        await FileHub.shared.update(file)
         if isComplete(file) { return file.object("local")?.string("path") ?? "" }
         return try await downloadWhole(fileId: file.int("id"), priority: priority)
     }
@@ -334,16 +337,14 @@ enum TGApi {
     // MARK: Files
 
     static func getFile(_ fileId: Int) async -> TDObject? {
-        guard let file = try? await send(["@type": "getFile", "file_id": fileId]) else { return nil }
-        await FileHub.shared.update(file)
-        return file
+        try? await send(["@type": "getFile", "file_id": fileId])
     }
 
     /// Starts (or moves) the download of a file so it continues from `offset`.
     static func startDownload(fileId: Int, offset: Int64) async {
         let request: TDObject = ["@type": "downloadFile", "file_id": fileId, "priority": 32,
                                  "offset": offset, "limit": 0, "synchronous": false]
-        if let file = try? await send(request) { await FileHub.shared.update(file) }
+        _ = try? await send(request)
     }
 
     /// How many bytes are ready to read from `offset` onwards.
@@ -387,11 +388,11 @@ enum TGApi {
     static func downloadWhole(fileId: Int, priority: Int = 32) async throws -> String {
         var file = try await send(["@type": "downloadFile", "file_id": fileId, "priority": priority,
                                    "offset": 0, "limit": 0, "synchronous": false])
-        await FileHub.shared.update(file)
         var lastSize: Int64 = -1
         var stalledSince = Date()
         while !isComplete(file) {
             try Task.checkCancellation()
+            let seen = FileHub.shared.change(fileId)
             let local = file.object("local")
             let size = local?.int64("downloaded_size") ?? 0
             if size != lastSize {
@@ -405,7 +406,7 @@ enum TGApi {
             } else if local?.bool("can_be_downloaded") == false {
                 throw TDError(code: 403, message: "Telegram doesn't allow downloading this file.")
             }
-            await FileHub.shared.waitForChange(fileId, timeout: 5)
+            await FileHub.shared.waitForChange(fileId, after: seen, timeout: 5)
             if let fresh = await getFile(fileId) { file = fresh }
         }
         return file.object("local")?.string("path") ?? ""

@@ -96,9 +96,7 @@ final class TelegramService: ObservableObject {
         TDClient.shared.newClient { update in
             switch update.tdType {
             case "updateFile":
-                if let file = update.object("file") {
-                    Task { await FileHub.shared.update(file) }
-                }
+                if let file = update.object("file") { FileHub.shared.update(file) }
             case "updateNewMessage":
                 // New music in the storage (a song, a document, an album card): the library follows on its own.
                 guard let message = update.object("message"), let content = message.object("content") else { break }

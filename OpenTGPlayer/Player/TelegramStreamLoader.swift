@@ -81,6 +81,7 @@ actor StreamSession {
     private var waiting = Set<Int>()
     private var counter = 0
     private static let chunk: Int64 = 256 * 1024
+    private static let patience = 120.0
 
     init(fileId: Int, size: Int64) {
         self.fileId = fileId
@@ -97,27 +98,33 @@ actor StreamSession {
         let end: Int64 = dataRequest.requestsAllDataToEndOfResource
             ? size
             : min(size, dataRequest.requestedOffset + Int64(dataRequest.requestedLength))
-        var waits = 0
+        var lastBytes = Date()
 
         while position < end {
             if Task.isCancelled || request.isCancelled { return }
+            let seen = FileHub.shared.change(fileId)
             let available = await TGApi.downloadedPrefix(fileId: fileId, offset: position)
-            if available > 0, let path = await localPath() {
-                let count = min(available, end - position, Self.chunk)
-                if let data = read(path: path, offset: position, count: Int(count)), !data.isEmpty {
-                    dataRequest.respond(with: data)
-                    position += Int64(data.count)
-                    waits = 0
-                    continue
-                }
+            if available > 0, let data = await read(offset: position, count: Int(min(available, end - position, Self.chunk))) {
+                let waited = Date().timeIntervalSince(lastBytes)
+                if waited > 1 { Log.info("stream", "file \(fileId): bytes at \(position) came after \(String(format: "%.1f", waited)) s") }
+                dataRequest.respond(with: data)
+                position += Int64(data.count)
+                lastBytes = Date()
+                continue
             }
             if waiting.max() == me {
-                let covered = await downloadCovers(position)
-                if !covered { await TGApi.startDownload(fileId: fileId, offset: position) }
+                if !downloadCovers(position) { await TGApi.startDownload(fileId: fileId, offset: position) }
             }
-            await FileHub.shared.waitForChange(fileId, timeout: 4)
-            waits += 1
-            if waits > 30 {
+            if await !FileHub.shared.waitForChange(fileId, after: seen, timeout: 4) {
+                // Nothing for 4 s: what we know may be out of date, so ask.
+                let local = await TGApi.getFile(fileId)?.object("local")
+                Log.warn("stream", "file \(fileId): no bytes at \(position) for 4 s, \(available) ready, "
+                    + "\(local?.int64("downloaded_size") ?? 0) of \(size) downloaded, active \(local?.bool("is_downloading_active") ?? false)")
+            }
+            // By the clock, not by the number of waits: while other parts of the file arrive there are a hundred
+            // changes a second, and one late part made 30 of them in a moment (22 December, "Fuel").
+            if Date().timeIntervalSince(lastBytes) > Self.patience {
+                Log.error("stream", "file \(fileId): gave up at \(position), nothing for \(Int(Self.patience)) s")
                 request.finishLoading(with: TDError(code: 408, message: "The song stopped loading."))
                 return
             }
@@ -125,18 +132,16 @@ actor StreamSession {
         if !request.isCancelled { request.finishLoading() }
     }
 
-    private func localPath() async -> String? {
-        var file = await FileHub.shared.file(fileId)
-        if file?.object("local")?.string("path").isEmpty ?? true {
-            file = await TGApi.getFile(fileId)
-        }
-        let path = file?.object("local")?.string("path") ?? ""
-        return path.isEmpty ? nil : path
+    /// Bytes from the file where we know it; if they can't be read there, from where TDLib says it is now
+    /// (it moves a finished file out of its temporary folder).
+    private func read(offset: Int64, count: Int) async -> Data? {
+        if let data = read(FileHub.shared.file(fileId), offset: offset, count: count) { return data }
+        return read(await TGApi.getFile(fileId), offset: offset, count: count)
     }
 
     /// Whether TDLib is already downloading towards `position`.
-    private func downloadCovers(_ position: Int64) async -> Bool {
-        guard let local = await FileHub.shared.file(fileId)?.object("local") else { return false }
+    private func downloadCovers(_ position: Int64) -> Bool {
+        guard let local = FileHub.shared.file(fileId)?.object("local") else { return false }
         if local.bool("is_downloading_completed") { return true }
         guard local.bool("is_downloading_active") else { return false }
         let start = local.int64("download_offset")
@@ -144,12 +149,14 @@ actor StreamSession {
         return position >= start && position <= start + ready + 2 * 1024 * 1024
     }
 
-    private func read(path: String, offset: Int64, count: Int) -> Data? {
-        guard let handle = FileHandle(forReadingAtPath: path) else { return nil }
+    private func read(_ file: TDObject?, offset: Int64, count: Int) -> Data? {
+        guard let path = file?.object("local")?.string("path"), !path.isEmpty,
+              let handle = FileHandle(forReadingAtPath: path) else { return nil }
         defer { try? handle.close() }
         do {
             try handle.seek(toOffset: UInt64(offset))
-            return try handle.read(upToCount: count)
+            let data = try handle.read(upToCount: count)
+            return data?.isEmpty == false ? data : nil
         } catch {
             Log.warn("stream", "read \(count) at \(offset) failed: \(error)")
             return nil

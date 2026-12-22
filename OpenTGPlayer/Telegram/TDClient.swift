@@ -97,31 +97,34 @@ final class TDClient {
     }
 
     private func receiveLoop() {
-        while true {
-            guard let raw = td_receive(60) else { continue }
-            let text = String(cString: raw)
-            guard let data = text.data(using: .utf8), let object = JSON.object(data) else { continue }
+        while true { receive() }
+    }
 
-            if let tag = object["@extra"] as? String {
-                lock.lock()
-                let continuation = pending.removeValue(forKey: tag)
-                lock.unlock()
-                guard let continuation else { continue }
-                if object.tdType == "error" {
-                    continuation.resume(throwing: TDError(code: object.int("code"), message: object.string("message")))
-                } else {
-                    continuation.resume(returning: object)
-                }
-                continue
-            }
+    private func receive() {
+        guard let raw = td_receive(60) else { return }
+        let text = String(cString: raw)
+        guard let data = text.data(using: .utf8), let object = JSON.object(data) else { return }
 
+        if object.tdType == "file" { FileHub.shared.update(object) }   // in order with the updates
+        if let tag = object["@extra"] as? String {
             lock.lock()
-            let current = clientId
-            let handler = updateHandler
+            let continuation = pending.removeValue(forKey: tag)
             lock.unlock()
-            if let owner = object["@client_id"] as? NSNumber, owner.int32Value != current { continue }
-            handler?(object)
+            guard let continuation else { return }
+            if object.tdType == "error" {
+                continuation.resume(throwing: TDError(code: object.int("code"), message: object.string("message")))
+            } else {
+                continuation.resume(returning: object)
+            }
+            return
         }
+
+        lock.lock()
+        let current = clientId
+        let handler = updateHandler
+        lock.unlock()
+        if let owner = object["@client_id"] as? NSNumber, owner.int32Value != current { return }
+        handler?(object)
     }
 
     static func encode(_ object: TDObject) -> String {
@@ -133,38 +136,53 @@ final class TDClient {
 }
 
 /// Latest known state of Telegram files, and a way to wait for the next change of one.
-actor FileHub {
+/// A lock, not an actor: states are written right on TDLib's receiving thread, in the order TDLib sent them. A Task
+/// for each could leave an old state last ("still downloading", at the temporary path), with no update after it.
+final class FileHub: @unchecked Sendable {
     static let shared = FileHub()
 
+    private let lock = NSLock()
     private var latest: [Int: TDObject] = [:]
-    private var waiters: [Int: [UUID: CheckedContinuation<Void, Never>]] = [:]
+    private var changes: [Int: Int] = [:]
+    private var waiters: [Int: [UUID: CheckedContinuation<Bool, Never>]] = [:]
 
+    /// A file as TDLib just sent it: an update, or the answer to a request.
     func update(_ file: TDObject) {
         let id = file.int("id")
         guard id != 0 else { return }
-        latest[id] = file
-        if let waiting = waiters.removeValue(forKey: id) {
-            for continuation in waiting.values { continuation.resume() }
+        let waiting = lock.withLock { () -> [CheckedContinuation<Bool, Never>] in
+            latest[id] = file
+            changes[id, default: 0] += 1
+            return Array((waiters.removeValue(forKey: id) ?? [:]).values)
         }
+        waiting.forEach { $0.resume(returning: true) }
     }
 
-    func file(_ id: Int) -> TDObject? { latest[id] }
+    /// A file read out of a message: only the first word on it, updates may have come since.
+    func seed(_ file: TDObject) {
+        if self.file(file.int("id")) == nil { update(file) }
+    }
 
-    /// Returns when the file changes, or after `timeout` seconds.
-    func waitForChange(_ id: Int, timeout: Double) async {
+    func file(_ id: Int) -> TDObject? { lock.withLock { latest[id] } }
+
+    /// How many times the file has changed: take it before reading the state, then wait for a change after it.
+    func change(_ id: Int) -> Int { lock.withLock { changes[id] ?? 0 } }
+
+    /// Returns true once the file has changed after `seen`, false after `timeout` seconds without a change.
+    @discardableResult
+    func waitForChange(_ id: Int, after seen: Int, timeout: Double) async -> Bool {
         let key = UUID()
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            waiters[id, default: [:]][key] = continuation
-            Task { [weak self] in
-                try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
-                await self?.expire(id, key)
+        return await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+            let changed = lock.withLock { () -> Bool in
+                if changes[id] ?? 0 != seen { return true }
+                waiters[id, default: [:]][key] = continuation
+                return false
             }
-        }
-    }
-
-    private func expire(_ id: Int, _ key: UUID) {
-        if let continuation = waiters[id]?.removeValue(forKey: key) {
-            continuation.resume()
+            if changed { return continuation.resume(returning: true) }
+            Task {
+                try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
+                lock.withLock { waiters[id]?.removeValue(forKey: key) }?.resume(returning: false)
+            }
         }
     }
 }

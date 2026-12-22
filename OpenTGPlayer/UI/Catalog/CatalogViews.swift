@@ -103,7 +103,7 @@ enum AlbumState: Equatable {
         switch self {
         case .waiting: return String(localized: "Waiting for server")
         case .adding(let have, let of): return of > have ? String(localized: "Adding to TG… \(have)/\(of)") : String(localized: "Adding to TG…")
-        case .failed: return String(localized: "Couldn't add · Retry")
+        case .failed: return String(localized: "Couldn't add · Get Missing")
         case .inTG, .onPhone: return nil
         }
     }

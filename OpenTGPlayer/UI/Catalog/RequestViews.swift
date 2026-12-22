@@ -87,7 +87,7 @@ struct ToastView: View {
 /// Where a catalog album stands for you: not yours, asked for, arriving (how much of it is already in TG),
 /// failed, partly or wholly in your library.
 enum CatalogAlbumStatus: Equatable {
-    case none, waiting, adding(Double?), failed, partial(have: Int, of: Int), inLibrary
+    case none, waiting, adding(Double?), failed(AlbumCounts), partial(have: Int, of: Int), inLibrary
 
     /// Status over the same counts as the album page: a card is found by its iTunes id; tracks are counted
     /// by distinct recordings (or catalog track ids when the tracklist is given). A server thumbs-up alone
@@ -113,7 +113,7 @@ enum CatalogAlbumStatus: Equatable {
             switch request.status {
             case .sending, .queued: return .waiting
             case .working: return .adding(total > 0 ? Double(counts.inTG) / Double(total) : nil)
-            case .failed: return .failed
+            case .failed: return .failed(counts)
             case .done: break
             }
         }
@@ -132,7 +132,7 @@ enum CatalogAlbumStatus: Equatable {
     }
 }
 
-/// The pill beside a catalog album: Add, Waiting, n %, Retry, ✓ In Library.
+/// The pill beside a catalog album: Add, Waiting, n %, Get N (after a failure), ✓ In Library.
 struct AlbumActionButton: View {
     let album: Catalog.Album
     var large = false
@@ -153,12 +153,17 @@ struct AlbumActionButton: View {
                     .background(Capsule().fill(status == .none || isPartial(status) ? Color.accent : Color.fill))
             }
             .buttonStyle(.plain)
-            .disabled(!(status == .none || status == .failed || isPartial(status)))
+            .disabled(!(status == .none || isFailed(status) || isPartial(status)))
         }
     }
 
     private func isPartial(_ status: CatalogAlbumStatus) -> Bool {
         if case .partial = status { return true }
+        return false
+    }
+
+    private func isFailed(_ status: CatalogAlbumStatus) -> Bool {
+        if case .failed = status { return true }
         return false
     }
 
@@ -168,7 +173,7 @@ struct AlbumActionButton: View {
         case .partial(let have, let of): return String(localized: "+ Add \(of - have)")
         case .waiting: return String(localized: "Waiting")
         case .adding(let part): return part.map { "\(Int($0 * 100)) %" } ?? "…"
-        case .failed: return String(localized: "Retry")
+        case .failed(let counts): return counts.retryTitle
         case .inLibrary: return String(localized: "✓ In Library")
         }
     }
@@ -274,7 +279,7 @@ struct RequestsPanel: View {
                     }
                     Spacer(minLength: 4)
                     if request.status == .failed {
-                        Button("Retry") { requests.retry(request) }
+                        Button(request.retryTitle) { requests.retry(request) }
                             .appFont(14, .semibold)
                             .foregroundColor(.accent)
                     } else if request.status == .done {

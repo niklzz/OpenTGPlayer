@@ -26,6 +26,10 @@ final class RequestStore: ObservableObject {
         let createdAt: Double
         var artwork: String? = nil
         var total = 0              // the album's length in the catalog, 0 for a song or when unknown
+
+        /// The button after a failure: an album gets what is missing, a song is simply asked for again. No number:
+        /// the songs that did come may not be in the library yet.
+        var retryTitle: String { itunesTrack == nil ? String(localized: "Get Missing") : String(localized: "Retry") }
     }
 
     @Published private(set) var requests: [Request] = []
@@ -199,17 +203,30 @@ final class RequestStore: ObservableObject {
 
     /// Asks the server to try a failed request again: the "повтор" reply it understands.
     func retry(_ request: Request) {
+        guard requests.first(where: { $0.id == request.id })?.status == .failed else { return }   // tapped twice
         let topics = library.serverTopics
+        retried[request.id] = Date()
+        update(request.id, status: .queued)
         Task {
             do {
                 _ = try await TGApi.sendText("повтор", chatId: topics.chat, topicId: topics.orders, replyTo: request.id)
-                update(request.id, status: .queued)
                 startPolling()
             } catch {
+                retried[request.id] = nil
+                update(request.id, status: .failed)
                 sendError = TelegramService.friendly(error)
                 Log.warn("request", "send failed: \(error)")
             }
         }
+    }
+
+    /// Requests asked for again, till the server takes the last try's 👎 off (it does on getting "повтор").
+    private var retried: [Int64: Date] = [:]
+
+    /// Is a 👎 on the message still the last try's? Not after a minute: the server isn't there, or it failed again.
+    static func isOldAnswer(_ status: Status, retriedAt: Date?, now: Date = Date()) -> Bool {
+        guard status == .failed, let retriedAt else { return false }
+        return now.timeIntervalSince(retriedAt) < 60
     }
 
     /// Marks a request as on its way and returns its key. Nil: the same one is already open or on its way,
@@ -294,7 +311,10 @@ final class RequestStore: ObservableObject {
         guard chat != 0, TelegramService.shared.isReady else { return }
         var finished = false
         for request in requests where request.status == .queued || request.status == .working {
-            guard let status = await TGApi.requestStatus(chatId: chat, messageId: request.id), status != request.status else { continue }
+            guard let status = await TGApi.requestStatus(chatId: chat, messageId: request.id),
+                  !Self.isOldAnswer(status, retriedAt: retried[request.id]) else { continue }
+            retried[request.id] = nil
+            guard status != request.status else { continue }
             update(request.id, status: status)
             if status == .done {
                 finished = true
@@ -306,7 +326,7 @@ final class RequestStore: ObservableObject {
                 }
             } else if status == .failed {
                 ToastCenter.shared.show(.failed, String(localized: "Couldn't download"), "“\(request.title)” · \(request.subtitle)",
-                                        action: String(localized: "Retry")) { [weak self] in self?.retry(request) }
+                                        action: request.retryTitle) { [weak self] in self?.retry(request) }
             }
         }
         if finished {

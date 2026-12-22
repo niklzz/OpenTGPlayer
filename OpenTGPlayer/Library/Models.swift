@@ -139,4 +139,18 @@ struct AlbumCounts: Equatable, Hashable {
     func text(_ value: Int) -> String {
         total > 0 ? "\(value)/\(total)" : "\(value)"   // 1/16, as in the mockups: short enough for one row
     }
+
+    /// The button of an order that failed says what it will do (docs/mockups/album-get-missing.html): the server gets
+    /// only what is missing. "Get 11" when some came, "Add 13" as for a new album when none did.
+    var retryTitle: String {
+        let missing = max(total - inTG, 0)
+        if inTG > 0 { return missing > 0 ? String(localized: "Get \(missing)") : String(localized: "Get Missing") }
+        return missing > 0 ? String(localized: "Add \(missing)") : String(localized: "Add to TG")
+    }
+
+    /// The line under it: what the warning signs in the list mean.
+    var failedNote: String {
+        if inTG == 0 { return String(localized: "The album didn't download last time") }
+        return total > inTG ? String(localized: "\(total - inTG) songs didn't download") : String(localized: "Some songs didn't download")
+    }
 }

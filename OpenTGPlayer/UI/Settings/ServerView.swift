@@ -48,7 +48,7 @@ struct ServerView: View {
                         }
                         Spacer()
                         if request.status == .failed {
-                            Button("Retry") { requests.retry(request) }.buttonStyle(.borderless)
+                            Button(request.retryTitle) { requests.retry(request) }.buttonStyle(.borderless)
                         }
                     }
                 }

@@ -1,6 +1,98 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Get %lld": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Докачать %lld"
+          }
+        }
+      }
+    },
+    "Get Missing": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Докачать"
+          }
+        }
+      }
+    },
+    "The album didn't download last time": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "В прошлый раз альбом не скачался"
+          }
+        }
+      }
+    },
+    "Some songs didn't download": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Скачались не все треки"
+          }
+        }
+      }
+    },
+    "%lld songs didn't download": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld song didn't download"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld songs didn't download"
+                }
+              }
+            }
+          }
+        },
+        "ru": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Не скачался %lld трек"
+                }
+              },
+              "few": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Не скачалось %lld трека"
+                }
+              },
+              "many": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Не скачалось %lld треков"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Не скачалось %lld трека"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "Open Cover": {
       "localizations": {
         "ru": {
@@ -321,12 +413,12 @@
         }
       }
     },
-    "Couldn't add · Retry": {
+    "Couldn't add · Get Missing": {
       "localizations": {
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Не получилось · Повторить"
+            "value": "Не получилось · Докачать"
           }
         }
       }

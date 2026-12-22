@@ -19,6 +19,18 @@ final class StageOneTests: XCTestCase {
         XCTAssertTrue(library.songs(in: .playlist(playlist.id), offline: true, query: "кровь").isEmpty)
     }
 
+    /// The button of a failed album order says what is left to get, not just "again".
+    func testFailedOrderSaysWhatIsLeft() {
+        func words(_ inTG: Int, _ total: Int) -> [String] {
+            let counts = AlbumCounts(total: total, inTG: inTG, onPhone: 0)
+            return [counts.retryTitle, counts.failedNote]
+        }
+        XCTAssertEqual(words(2, 13), ["Докачать 11", "Не скачалось 11 треков"])
+        XCTAssertEqual(words(12, 13), ["Докачать 1", "Не скачался 1 трек"])
+        XCTAssertEqual(words(0, 13), ["Добавить 13", "В прошлый раз альбом не скачался"])
+        XCTAssertEqual(words(2, 0), ["Докачать", "Скачались не все треки"])
+    }
+
     /// A late answer of query A must not be published once query Б has started.
     func testSearchAnswerOfAnOlderQueryIsDropped() {
         var gate = SearchGeneration()
@@ -68,6 +80,15 @@ extension StageOneTests {
         XCTAssertTrue(store.sending.isEmpty)
         XCTAssertTrue(store.requests.isEmpty)
         XCTAssertTrue(sent.isEmpty)
+    }
+
+    /// "Get Missing" was answered at once by the 👎 of the try before it.
+    func testRetryIsNotAnsweredByTheOldThumbsDown() {
+        let tapped = Date()
+        XCTAssertTrue(RequestStore.isOldAnswer(.failed, retriedAt: tapped, now: tapped + 6))
+        XCTAssertFalse(RequestStore.isOldAnswer(.failed, retriedAt: tapped, now: tapped + 61))
+        XCTAssertFalse(RequestStore.isOldAnswer(.failed, retriedAt: nil))
+        XCTAssertFalse(RequestStore.isOldAnswer(.working, retriedAt: tapped, now: tapped + 1))
     }
 
     func testRepeatedAlbumTapsDuringLookupSendAndAfterConfirmation() async {

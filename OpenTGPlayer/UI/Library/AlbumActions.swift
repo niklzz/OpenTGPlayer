@@ -76,6 +76,11 @@ struct AlbumActionsBar: View {
                 } else {
                     HStack(spacing: 12) { playButton; requestControl }
                 }
+                if orderFailed {
+                    Text(counts.failedNote).appFont(13).foregroundColor(.orange).multilineTextAlignment(.center)
+                        .padding(.top, -5)
+                        .accessibilityIdentifier("orderFailed")
+                }
             } else if typeSize.isAccessibilitySize {   // big text: the icons in a row, then the pills one under another
                 VStack(alignment: .leading, spacing: 12) {
                     HStack(spacing: 22) { iconButtons }
@@ -200,7 +205,13 @@ struct AlbumActionsBar: View {
         .accessibilityLabel(liked ? "Unlike" : "Like")
     }
 
-    /// The add-to-TG pill: Add N / waiting / working / Retry. Hidden once 13/13 is in TG and in guest mode.
+    /// The album was ordered and not all of it came: the same condition as the pill's `.failed`.
+    private var orderFailed: Bool {
+        guard let catalog, library.storage != nil, !requests.isSending(album: catalog.id) else { return false }
+        return !(counts.total > 0 && counts.inTG >= counts.total) && requests.latest(album: catalog.id)?.status == .failed
+    }
+
+    /// The add-to-TG pill: Add N / waiting / working / Get N after a failure. Hidden once 13/13 is in TG and in guest mode.
     @ViewBuilder
     private var requestControl: some View {
         if let catalog, library.storage != nil {
@@ -229,7 +240,7 @@ struct AlbumActionsBar: View {
                         .frame(height: 44)
                         .background(Capsule().fill(Color.fill))
                     case .failed:
-                        pill(String(localized: "Retry"), systemImage: "arrow.clockwise", primary: false) {
+                        pill(counts.retryTitle, systemImage: counts.inTG > 0 ? "arrow.down" : "plus", primary: false) {
                             requests.retry(request)
                         }
                     case .done:
@@ -475,7 +486,7 @@ struct AlbumDownloadButton: View {
         case .waiting: return String(localized: "Waiting for server")
         case .addingTG: return String(localized: "Adding to TG Library")
         case .partTG: return String(localized: "Add Missing to TG Library")
-        case .failed: return String(localized: "Couldn't add · Retry")
+        case .failed: return String(localized: "Couldn't add · Get Missing")
         case .inTG: return String(localized: "Download to this iPhone")
         case .loading: return String(localized: "Downloading")
         case .partPhone: return String(localized: "Download the Rest")

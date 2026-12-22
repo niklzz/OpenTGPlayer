@@ -744,6 +744,9 @@ final class LibraryStore: ObservableObject {
         let links = try await linksMessage(chat)
         let incremental = chat.lastSync > 0 && !(links.map { linksChanged($0, chat: chat) } ?? false)
         var added = 0
+        // An incremental read stops at the first songs it knows, so it keeps its pages until it has them all: the first
+        // page saved without the next ones (connection lost, app closed) would hide them from every later sync.
+        var held: [TGAudio] = []
         var statusShown = Date.distantPast
         for documents in [false, true] {
             var from: Int64 = 0
@@ -762,7 +765,7 @@ final class LibraryStore: ObservableObject {
                     }
                 }
                 if !fresh.isEmpty {
-                    insert(fresh)
+                    if incremental { held += fresh } else { insert(fresh) }
                     fresh.forEach { known.insert($0.messageId) }
                     added += fresh.count
                     // At most once a second: every change of the status redraws each page that watches the library.
@@ -777,6 +780,7 @@ final class LibraryStore: ObservableObject {
                 from = page.next
             }
         }
+        insert(held)
         if let links { try await readLinks(chat, message: links) }
         await sendTaps(olderThan: Date().timeIntervalSince1970 - 60)   // a tap of the last minute may still be on its way
         try await readLiked(chat)
@@ -807,7 +811,7 @@ final class LibraryStore: ObservableObject {
     /// whose messages aren't music.
     private nonisolated func readForumLayout(_ chat: SyncedChat) async throws -> Set<Int64> {
         await setStatus("Reading artists…")
-        let topics = try await TGApi.forumTopics(chatId: chat.id)
+        var topics = try await TGApi.forumTopics(chatId: chat.id)
         var hidden = Set<Int64>()
         var serviceTopics: [String: Int64] = [:]
         for tag in [ForumFormat.ordersTag, ForumFormat.serviceTag] {
@@ -818,13 +822,23 @@ final class LibraryStore: ObservableObject {
             }
         }
         hidden.remove(0)
-        var orphans: [String] = []
-        let alive = Set(topics.map(\.id))
-        // General (1) may not be listed as a topic; an empty list is a failed read, not an empty forum.
-        db.query("SELECT id, topic_id FROM songs WHERE chat_id = ? AND topic_id > 1", [chat.id]) { row in
-            if !alive.isEmpty, !alive.contains(row.int64(1)), let id = row.string(0) { orphans.append(id) }
+        // Songs of topics that aren't listed. General (1) may not be listed as a topic.
+        func orphans() -> [String] {
+            let alive = Set(topics.map(\.id))
+            var ids: [String] = []
+            db.query("SELECT id, topic_id FROM songs WHERE chat_id = ? AND topic_id > 1", [chat.id]) { row in
+                if !alive.contains(row.int64(1)), let id = row.string(0) { ids.append(id) }
+            }
+            return ids
         }
-        removeSongs(orphans)
+        if !orphans().isEmpty {
+            // Topics come by their last message, 100 a page: one the helper posts into meanwhile moves to the top and
+            // is on neither page. By the second read it's at the top: only a topic missing from both is gone.
+            let again = try await TGApi.forumTopics(chatId: chat.id)
+            topics += again.filter { topic in !topics.contains { $0.id == topic.id } }
+            // An empty list is a failed read, not an empty forum.
+            if !again.isEmpty { removeSongs(orphans()) }
+        }
         // A playlist topic's songs are music, but the topic is not an artist.
         let playlistTopics = Set(try await TGApi.tagged(ForumFormat.playlistTag, chatId: chat.id).map { TGApi.topicId(of: $0) })
         db.run("UPDATE chats SET orders_topic = ?, service_topic = ? WHERE chat_id = ?",

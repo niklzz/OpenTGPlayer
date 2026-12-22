@@ -1,0 +1,237 @@
+import XCTest
+@testable import OpenTGPlayer
+
+/// A forum that answers the sync's requests the way TDLib does (td/telegram/ForumTopicManager.cpp): topics by their
+/// last message, newest first, 100 a page, each page with the offset of its last topic, the end is an empty page;
+/// messages newest first; what is deleted comes back as null. Answers go through JSON, 64-bit ids as strings.
+private final class FakeForum {
+    struct Topic { var id: Int64, name: String, lastDate: Int }
+    var topics: [Topic] = []
+    var messages: [Int64: TDObject] = [:]
+    var files: [String: String] = [:]          // remote id → path
+    var requests: [TDObject] = []
+    /// Runs before each answer: to fail it, or to change the forum between two pages.
+    var before: (TDObject) throws -> Void = { _ in }
+
+    func add(_ id: Int64, topic: Int64, text: String, content: TDObject? = nil, group: Int64 = 0, replyTo: Int64 = 0) {
+        var message: TDObject = ["@type": "message", "id": id, "date": Int(id), "media_album_id": String(group),
+                                 "topic_id": ["@type": "messageTopicForum", "forum_topic_id": topic],
+                                 "content": content ?? ["@type": "messageText", "text": ["text": text]]]
+        if replyTo != 0 { message["reply_to"] = ["@type": "messageReplyToMessage", "chat_id": Fixtures.chat, "message_id": replyTo] }
+        messages[id] = message
+        if let at = topics.firstIndex(where: { $0.id == topic }) { topics[at].lastDate = max(topics[at].lastDate, Int(id)) }
+    }
+
+    func addSong(_ id: Int64, topic: Int64, title: String? = nil, caption: String = "", replyTo: Int64 = 0) {
+        add(id, topic: topic, text: "", content: [
+            "@type": "messageAudio", "caption": ["text": caption],
+            "audio": ["title": title ?? "Song \(id)", "performer": "Artist", "duration": 180, "file_name": "\(id).m4a",
+                      "mime_type": "audio/mp4", "audio": ["id": id, "size": 1000, "remote": ["id": "r\(id)", "unique_id": "u\(id)"]]],
+        ], replyTo: replyTo)
+    }
+
+    /// links.json, as the helper posts it anew after a change in the forum.
+    func addLinks(_ id: Int64, topic: Int64, _ json: String) throws {
+        let path = NSTemporaryDirectory() + "links-\(UUID().uuidString).json"
+        try Data(json.utf8).write(to: URL(fileURLWithPath: path))
+        files["links\(id)"] = path
+        add(id, topic: topic, text: "", content: [
+            "@type": "messageDocument", "caption": ["text": "#tmlinks"],
+            "document": ["file_name": "links.json", "document": ["id": id, "remote": ["id": "links\(id)"]]],
+        ])
+    }
+
+    func answer(_ request: TDObject) throws -> TDObject {
+        try before(request)
+        requests.append(request)
+        let data = try JSONSerialization.data(withJSONObject: try reply(request))
+        return try JSONSerialization.jsonObject(with: data) as! TDObject
+    }
+
+    private func reply(_ request: TDObject) throws -> TDObject {
+        switch request.tdType {
+        case "getForumTopics":
+            let sorted = topics.sorted { ($0.lastDate, $0.id) > ($1.lastDate, $1.id) }
+            let offset = (request.int("offset_date"), request.int64("offset_forum_topic_id"))
+            let page = sorted.filter { offset.1 == 0 || ($0.lastDate, $0.id) < offset }.prefix(request.int("limit"))
+            return ["@type": "forumTopics", "total_count": topics.count,
+                    "topics": page.map { ["info": ["forum_topic_id": $0.id, "name": $0.name, "is_general": false]] },
+                    "next_offset_date": page.last?.lastDate ?? 0, "next_offset_message_id": page.last.map { Int64($0.lastDate) } ?? 0,
+                    "next_offset_forum_topic_id": page.last?.id ?? 0]
+        case "searchChatMessages":
+            let from = request.int64("from_message_id"), query = request.string("query")
+            let type = ["searchMessagesFilterAudio": "messageAudio", "searchMessagesFilterDocument": "messageDocument"][request.object("filter")?.tdType ?? ""]
+            let found = messages.keys.sorted(by: >).filter { id in
+                (from == 0 || id < from) && (type == nil || messages[id]!.object("content")?.tdType == type)
+                    && (query.isEmpty || TGApi.caption(of: messages[id]!).contains(query))
+            }
+            let page = found.prefix(request.int("limit"))
+            return ["@type": "foundChatMessages", "messages": page.map { messages[$0]! },
+                    "next_from_message_id": found.count > page.count ? page.last! : 0]
+        case "getMessages":
+            return ["@type": "messages", "messages": request.int64s("message_ids").map { messages[$0] as Any? ?? NSNull() }]
+        case "getRemoteFile":
+            guard let path = files[request.string("remote_file_id")] else { throw TDError(code: 404, message: "no file") }
+            return ["@type": "file", "id": 1, "local": ["path": path, "is_downloading_completed": true]]
+        default:
+            throw TDError(code: 400, message: "unexpected \(request.tdType)")
+        }
+    }
+}
+
+/// Reading the storage forum: what comes in, and above all what is allowed to remove songs from the phone.
+@MainActor
+final class SyncTests: XCTestCase {
+    private let forum = FakeForum()
+    private var path = ""
+    private var db: SQLiteDB { SQLiteDB(path: path) }
+
+    override func setUp() async throws {
+        path = Fixtures.database(empty: true)
+        db.run("INSERT INTO chats(chat_id, title) VALUES(?, 'Music')", [Fixtures.chat])
+        TGApi.fakeAnswer = { [forum] in try forum.answer($0) }
+    }
+
+    override func tearDown() async throws { TGApi.fakeAnswer = nil }
+
+    /// One sync of a store opened anew, as after a launch.
+    private func sync() async -> LibraryStore.SyncOutcome { await LibraryStore(path: path, readAllNow: true).syncAndWait() }
+
+    private func rows(_ sql: String) -> [String] {
+        var out: [String] = []
+        db.query(sql) { row in out.append(row.string(0) ?? "") }
+        return out
+    }
+
+    private var songCount: Int { rows("SELECT message_id FROM songs").count }
+
+    private func addArtists(_ count: Int) {
+        for n in 1...count {
+            forum.topics.append(.init(id: Int64(n), name: "Artist \(n)", lastDate: n))
+            forum.addSong(Int64(1_000 + n), topic: Int64(n))
+        }
+    }
+
+    func testFullReadBuildsTheLibraryAndLeavesServiceTopicsOut() async throws {
+        forum.topics = [.init(id: 10, name: "📥 Заказы", lastDate: 1), .init(id: 11, name: "⚙ Сервис", lastDate: 1),
+                        .init(id: 12, name: "Кино", lastDate: 1), .init(id: 13, name: "Playlist · Mix", lastDate: 1)]
+        forum.add(100, topic: 10, text: "#tmorders")
+        forum.add(101, topic: 11, text: "#tmservice")
+        forum.add(102, topic: 12, text: "Группа крови · 1988\n#tmalbum #tm_abc123\ntm: v=1; type=album; it=528")
+        forum.add(103, topic: 13, text: "Mix\n#tmplaylist #pl_abc123\ntm: v=1; src=yandex; ext=1")
+        forum.addSong(104, topic: 12, title: "Группа крови", caption: "#tm_abc123 #tr_aaaaaa1", replyTo: 102)
+        forum.addSong(105, topic: 12, title: "Без альбома")
+        forum.addSong(107, topic: 13, title: "Second", caption: "#tr_aaaaaa3")
+        forum.addSong(106, topic: 13, title: "First", caption: "#tr_aaaaaa2")
+        try forum.addLinks(108, topic: 11, #"{"v":1,"tracks":[{"id":"aaaaaa1","itunes":["777"],"m":[104]}]}"#)
+
+        let outcome = await sync()
+        XCTAssertEqual(outcome, .success(added: 4))
+        XCTAssertEqual(rows("SELECT name FROM artists"), ["Кино"])
+        XCTAssertEqual(rows("SELECT title || itunes_id FROM albums"), ["Группа крови528"])
+        XCTAssertEqual(rows("SELECT title FROM songs WHERE album_key = 'tm_abc123' ORDER BY message_id"), ["Группа крови", "Без альбома"])
+        XCTAssertEqual(rows("SELECT s.title FROM playlist_songs p JOIN songs s ON s.id = p.song_id ORDER BY position"), ["First", "Second"])
+        XCTAssertEqual(rows("SELECT uid FROM track_links WHERE sid = '777'"), ["aaaaaa1"])
+        XCTAssertEqual(rows("SELECT orders_topic || ',' || service_topic FROM chats"), ["10,11"])
+
+        let again = await sync()
+        XCTAssertEqual(again, .success(added: 0))
+        XCTAssertEqual(songCount, 4)
+        XCTAssertEqual(rows("SELECT name FROM playlists"), ["Mix"])
+    }
+
+    /// 2026-12-07: a sync after the first one stopped after a hundred new songs.
+    func testMoreThanAHundredNewSongsAllComeIn() async {
+        addArtists(2)
+        _ = await sync()
+        for n in 1...250 { forum.addSong(Int64(5_000 + n), topic: 1) }
+        let outcome = await sync()
+        XCTAssertEqual(outcome, .success(added: 250))
+        XCTAssertEqual(songCount, 252)
+    }
+
+    /// The connection drops between two pages of new songs: the next sync must not take the first page for the end.
+    func testInterruptedSyncIsCaughtUpByTheNextOne() async {
+        addArtists(2)
+        _ = await sync()
+        for n in 1...250 { forum.addSong(Int64(5_000 + n), topic: 1) }
+        forum.before = { request in
+            if request.object("filter")?.tdType == "searchMessagesFilterAudio", request.int64("from_message_id") != 0 {
+                throw TDError(code: 500, message: "connection lost")
+            }
+        }
+        guard case .failure = await sync() else { return XCTFail("the sync must say it failed") }
+        forum.before = { _ in }
+        _ = await sync()
+        XCTAssertEqual(songCount, 252)
+    }
+
+    /// The helper posts into a topic of the second page while the phone reads the first: the topic moves to the top
+    /// and is on neither page. Its songs, their files and their places in your playlists stay.
+    func testTopicMovingBetweenPagesLosesNoSongs() async throws {
+        addArtists(130)
+        _ = await sync()
+        XCTAssertEqual(songCount, 130)
+        let file = LibraryStore.musicFolder.appendingPathComponent("sync-test-\(UUID().uuidString).m4a")
+        try Data([1]).write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let song = Fixtures.id(1_005)
+        db.run("UPDATE songs SET local_file = ? WHERE id = ?", [file.lastPathComponent, song])
+        db.run("INSERT INTO playlists(id, name, created_at) VALUES(1, 'Mine', 1)")
+        db.run("INSERT INTO playlist_songs VALUES(1, ?, 0)", [song])
+
+        var moved = false
+        forum.before = { [forum] request in
+            if request.tdType == "getForumTopics", request.int64("offset_forum_topic_id") != 0, !moved {
+                moved = true
+                forum.addSong(9_000, topic: 5)
+            }
+        }
+        let outcome = await sync()
+        XCTAssertTrue(moved)
+        XCTAssertEqual(outcome, .success(added: 1))
+        XCTAssertEqual(rows("SELECT message_id FROM songs WHERE topic_id = 5 ORDER BY message_id"), ["1005", "9000"])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path), "the downloaded file")
+        XCTAssertEqual(rows("SELECT song_id FROM playlist_songs"), [song])
+        XCTAssertEqual(rows("SELECT name FROM artists WHERE topic_id = 5"), ["Artist 5"])
+        XCTAssertEqual(songCount, 131)
+    }
+
+    func testDeletedTopicTakesItsSongsAway() async {
+        addArtists(130)
+        _ = await sync()
+        forum.topics.removeAll { $0.id == 5 }
+        forum.messages[1_005] = nil
+        _ = await sync()
+        XCTAssertEqual(songCount, 129)
+        XCTAssertEqual(rows("SELECT message_id FROM songs WHERE topic_id = 5"), [])
+        XCTAssertEqual(rows("SELECT name FROM artists WHERE topic_id = 5"), [])
+    }
+
+    func testEmptyTopicListRemovesNothing() async {
+        addArtists(3)
+        _ = await sync()
+        forum.topics = []
+        _ = await sync()
+        XCTAssertEqual(songCount, 3)
+    }
+
+    /// A song deleted in Telegram goes when the helper posts a new links.json, and only then is everything reread.
+    func testDeletedSongGoesWithTheNextLinksFile() async throws {
+        addArtists(3)
+        forum.topics.append(.init(id: 11, name: "⚙ Сервис", lastDate: 1))
+        forum.add(101, topic: 11, text: "#tmservice")
+        try forum.addLinks(2_000, topic: 11, #"{"v":1,"tracks":[]}"#)
+        _ = await sync()
+        forum.messages[1_002] = nil
+        _ = await sync()
+        XCTAssertEqual(songCount, 3)
+        try forum.addLinks(2_001, topic: 11, #"{"v":1,"tracks":[]}"#)
+        forum.before = { if $0.tdType == "getMessages" { throw TDError(code: 500, message: "connection lost") } }
+        _ = await sync()
+        XCTAssertEqual(songCount, 3, "couldn't check: nothing removed")
+        forum.before = { _ in }
+        _ = await sync()
+        XCTAssertEqual(rows("SELECT message_id FROM songs ORDER BY message_id"), ["1001", "1003"])
+    }
+}

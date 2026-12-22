@@ -62,7 +62,12 @@ final class TelegramService: ObservableObject {
 
     var hasKeys: Bool { apiId != 0 && !apiHash.isEmpty }
     var keysBuiltIn: Bool { Self.builtIn != nil }
-    var isReady: Bool { step == .ready }
+    var isReady: Bool {
+        #if DEBUG
+        if TGApi.fakeAnswer != nil { return true }
+        #endif
+        return step == .ready
+    }
 
     /// Called at launch: starts TDLib when the API keys were saved before.
     func startIfPossible() {

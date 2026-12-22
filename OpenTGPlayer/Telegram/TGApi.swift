@@ -42,8 +42,16 @@ struct TGAudioPage {
 enum TGApi {
     static let audioExtensions: Set<String> = ["mp3", "m4a", "aac", "flac", "wav", "alac", "aiff", "aif", "mp4"]
 
+    #if DEBUG
+    /// Tests answer the requests here instead of TDLib (Tests/OpenTGPlayerTests/SyncTests.swift).
+    static var fakeAnswer: ((TDObject) throws -> TDObject)?
+    #endif
+
     static func send(_ request: TDObject) async throws -> TDObject {
-        try await TDClient.shared.send(request)
+        #if DEBUG
+        if let fakeAnswer { return try fakeAnswer(request) }
+        #endif
+        return try await TDClient.shared.send(request)
     }
 
     // MARK: Account

@@ -183,6 +183,10 @@ struct CollectionDetailView: View {
                     if let playlist { PlaylistCover(playlist: playlist, size: 240, corner: 10, small: false) }
                 case .album:
                     ArtworkView(url: album?.coverURL ?? all.first?.artworkURL, size: 240, corner: 10, small: false)
+                        .accessibilityElement()
+                        .accessibilityLabel("Cover of \(title)")
+                        .accessibilityIdentifier("albumCover")
+                        .opensCover(album?.coverURL ?? all.first?.artworkURL, corner: 10)
                         .overlay(alignment: .bottomTrailing) {
                             if let album, let state = AlbumState.of(album, library: library, requests: requests) {
                                 AlbumBadge(state: state, size: 26).padding(8)

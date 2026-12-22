@@ -1,6 +1,26 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Open Cover": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Открыть обложку"
+          }
+        }
+      }
+    },
+    "Close Cover": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Закрыть обложку"
+          }
+        }
+      }
+    },
     "Home": {
       "localizations": {
         "ru": {

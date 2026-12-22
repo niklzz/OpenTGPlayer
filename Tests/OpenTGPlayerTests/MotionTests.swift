@@ -49,4 +49,12 @@ final class MotionTests: XCTestCase {
         XCTAssertEqual(LikeSwell.scale(1), 1, accuracy: 0.001)
         XCTAssertLessThan(LikeSwell.scale(0.08), 1)
     }
+
+    func testOpenCoverClosesOnlyWhenPulledDown() {
+        XCTAssertFalse(CoverDrag.closes(60, thrown: 80), "a little: it springs back")
+        XCTAssertTrue(CoverDrag.closes(120, thrown: 130), "far enough")
+        XCTAssertTrue(CoverDrag.closes(40, thrown: 500), "a quick throw")
+        XCTAssertFalse(CoverDrag.closes(-300, thrown: -900), "never upwards")
+        XCTAssertEqual([-50, 0, 160, 900].map(CoverDrag.pulled), [0, 0, 0.5, 1])
+    }
 }

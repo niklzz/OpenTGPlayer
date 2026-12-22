@@ -16,6 +16,7 @@ struct NowPlayingView: View {
     @State private var playlistTarget: Song?
     @State private var link: SongLink?   // the song's album or artist, over the player
     @State private var likeBeats = 0
+    @State private var coverAway = false   // open on the whole screen
     @Environment(\.zoomedPage) private var zoomed   // iOS drags the page down itself
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var requests = RequestStore.shared
@@ -128,18 +129,24 @@ struct NowPlayingView: View {
             .accessibilityElement()
             .accessibilityAddTraits(.isImage)
             .accessibilityLabel(Text(String(localized: "Cover of \(song.album.isEmpty ? song.title : song.album)")))
+            .accessibilityIdentifier("playerCover")
+            .opensCover(song.artworkURL, corner: slot == .big ? 12 : 6, scale: slot == .big ? coverScale : 1,
+                        shadow: slot == .big ? 0.35 : 0) { coverAway = $0 }
             .accessibilityAction(named: Text("Next Song")) { player.next() }
             .accessibilityAction(named: Text("Previous Song")) { player.previous() }
     }
+
+    private var coverScale: CGFloat { player.isPlaying || showLyrics ? 1 : 0.86 }
 
     private func cover(_ song: Song) -> some View {
         SongCover(spot: .init(entry: player.state.current?.id ?? 0, index: player.state.index, count: player.state.entries.count,
                                url: song.artworkURL),
                   corner: showLyrics ? 6 : 12, slides: !showLyrics && !reduceMotion)
-            .scaleEffect(player.isPlaying || showLyrics ? 1 : 0.86)
+            .scaleEffect(coverScale)
             .shadow(color: .black.opacity(showLyrics ? 0 : 0.35), radius: 24, y: 12)
             .animation(.spring(response: 0.45, dampingFraction: 0.8), value: player.isPlaying)
             .offset(x: coverOffset)
+            .opacity(coverAway ? 0 : 1)
             .allowsHitTesting(false)
             .accessibilityHidden(true)   // its slot, in front, takes the swipes and speaks for it
     }

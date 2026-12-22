@@ -6,9 +6,9 @@ import XCTest
 final class MotionUITests: XCTestCase {
     private let app = XCUIApplication()
 
-    private func launch() {
+    private func launch(_ scenario: String = "mainPlaying") {
         continueAfterFailure = false
-        app.launchEnvironment["OPENTGPLAYER_UI_SCENARIO"] = "mainPlaying"
+        app.launchEnvironment["OPENTGPLAYER_UI_SCENARIO"] = scenario
         app.launchArguments = ["-AppleLanguages", "(ru)", "-AppleLocale", "ru_RU"]
         app.launch()
     }
@@ -77,6 +77,54 @@ final class MotionUITests: XCTestCase {
             XCTAssertEqual(button("Текст").value as? String, shown)
         }
         XCTAssertTrue(app.buttons["upNext"].isHittable)
+    }
+
+    private var viewer: XCUIElement { app.buttons["coverViewer"] }
+
+    /// Opens the cover, then closes it by a tap and by a drag down; a short drag leaves it open.
+    private func openAndCloseCover(_ cover: XCUIElement, _ place: String) {
+        let frame = cover.frame
+        cover.tap()
+        XCTAssertTrue(viewer.waitForExistence(timeout: 5), "\(place): cover open")
+        XCTAssertFalse(cover.isHittable, "\(place): the page is under it")
+        drag(from: 0.5, to: 0.56)
+        XCTAssertTrue(viewer.exists, "\(place): a short drag springs back")
+        viewer.pinch(withScale: 2, velocity: 2)
+        XCTAssertTrue(viewer.exists, "\(place): zooming in doesn't close it")
+        viewer.tap()
+        wait("exists == false", viewer, "\(place): closed by a tap")
+        cover.tap()
+        XCTAssertTrue(viewer.waitForExistence(timeout: 5), "\(place): cover open again")
+        drag(from: 0.45, to: 0.8)
+        wait("exists == false", viewer, "\(place): closed by a drag")
+        XCTAssertTrue(cover.isHittable, "\(place): the page is back")
+        XCTAssertEqual(cover.frame, frame, "\(place): nothing moved")
+    }
+
+    func testCoverOpensFullScreenInThePlayer() {
+        launch()
+        openPlayer()
+        let cover = app.descendants(matching: .any).matching(identifier: "playerCover").firstMatch
+        openAndCloseCover(cover, "player")
+        XCTAssertTrue(source.isHittable, "the player stays open")
+        button("Пауза").tap()
+        openAndCloseCover(cover, "player on pause")
+        button("Слушать").tap()
+        cover.swipeLeft()   // sideways is still the next song
+        wait("NOT label CONTAINS 'Группа крови'", app.buttons["upNext"], "next song by a swipe")
+        cover.swipeRight()
+        wait("label CONTAINS 'Группа крови'", app.buttons["upNext"], "and back")
+    }
+
+    /// The catalog's album page, and the library's own over another page.
+    func testCoverOpensFullScreenOnAlbumPages() {
+        for scenario in ["album", "albumSheet"] {
+            launch(scenario)
+            let cover = app.descendants(matching: .any).matching(identifier: "albumCover").firstMatch
+            XCTAssertTrue(cover.waitForExistence(timeout: 5), scenario)
+            wait("isHittable == true", cover, "\(scenario) settled")
+            openAndCloseCover(cover, scenario)
+        }
     }
 
     func testScrubbingAndVolumeKeepThePlayerOpen() {

@@ -441,6 +441,10 @@ struct CatalogAlbumView: View {
         ScrollView {
             VStack(spacing: 0) {
                 ArtworkView(url: full.artwork, size: 240, corner: 10, small: false)
+                    .accessibilityElement()
+                    .accessibilityLabel("Cover of \(full.title)")
+                    .accessibilityIdentifier("albumCover")
+                    .opensCover(full.artwork, corner: 10)
                     .shadow(color: .black.opacity(0.28), radius: 20, y: 14)
                     .padding(.top, 10)
                 Text(full.title).appFont(22, .bold).foregroundColor(.fg)
@@ -646,6 +650,9 @@ struct MatchedAlbumView: View {
             } else {
                 VStack(spacing: 10) {
                     ArtworkView(url: album.cover, size: 200, corner: 10, small: false)
+                        .accessibilityElement()
+                        .accessibilityLabel("Cover of \(album.title)")
+                        .opensCover(album.cover, corner: 10, shadow: 0)
                     Text(album.title).appFont(20, .bold).foregroundColor(.fg)
                     Text(album.artist).appFont(17).foregroundColor(.accent)
                     Text("This album isn't in the iTunes catalog, so your server can't be asked for it.")

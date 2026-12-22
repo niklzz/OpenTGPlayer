@@ -80,7 +80,7 @@ struct ScenarioView: View {
         let library = scenario == "playlist" ? Fixtures.offlinePlaylist()
             : scenario == "album" ? Fixtures.albumLibrary()
             : scenario.hasPrefix("main") ? Fixtures.mainLibrary()
-            : Fixtures.library(empty: !["search", "searchMine", "order", "player"].contains(scenario))
+            : Fixtures.library(empty: !["search", "searchMine", "order", "player", "albumSheet"].contains(scenario))
         if scenario.hasPrefix("main") || scenario == "searchMine" {
             UserDefaults.standard.removeObject(forKey: "libraryOffline")
             UserDefaults.standard.removeObject(forKey: "libraryFilter")
@@ -111,13 +111,17 @@ struct ScenarioView: View {
                     }
             case "album":
                 let catalog = Catalog.Album(id: 5_284_358_45, title: "Meteora", artist: "Linkin Park", artistId: 1,
-                                            year: 2003, count: 13, artwork: nil, link: nil)
+                                            year: 2003, count: 13, artwork: library.album("tm_a1")?.coverURL, link: nil)
                 CatalogAlbumView(album: catalog, libraryAlbumKey: "tm_a1", loadAlbum: { _ in
                     (album: catalog, tracks: Fixtures.albumTracks(), fromCache: false)
                 })
                 .safeAreaInset(edge: .bottom) {
                     Text(library.album("tm_a1") == nil ? "hidden" : "present")
                         .accessibilityIdentifier("albumState")
+                }
+            case "albumSheet":   // the library's own album page, over another page
+                Color.clear.sheet(isPresented: .constant(true)) {
+                    NavigationStack { CollectionDetailView(collection: .album("tm_a2")) }.fixtureEnvironment(library)
                 }
             case "samples":   // an album you have nothing of: only samples to play
                 let catalog = Catalog.Album(id: 7_000, title: "Hybrid Theory", artist: "Linkin Park", artistId: 1,

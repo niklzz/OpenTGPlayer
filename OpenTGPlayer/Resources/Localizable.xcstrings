@@ -2317,16 +2317,6 @@
         }
       }
     },
-    "Cache on iPhone": {
-      "localizations": {
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Кэш на iPhone"
-          }
-        }
-      }
-    },
     "Server": {
       "localizations": {
         "ru": {
@@ -2383,16 +2373,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Треки начинают играть, не дожидаясь конца загрузки из Telegram. FLAC всегда сначала скачивается."
-          }
-        }
-      }
-    },
-    "Remove All Downloads": {
-      "localizations": {
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Удалить все загрузки"
           }
         }
       }
@@ -2463,26 +2443,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Медиатека, плейлисты и загрузки останутся на телефоне."
-          }
-        }
-      }
-    },
-    "Remove all downloaded songs?": {
-      "localizations": {
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Удалить все скачанные треки?"
-          }
-        }
-      }
-    },
-    "The songs stay in your library and play from Telegram.": {
-      "localizations": {
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Треки останутся в медиатеке и будут играть из Telegram."
           }
         }
       }
@@ -4043,6 +4003,316 @@
           "stringUnit": {
             "state": "translated",
             "value": "Обложка: %@"
+          }
+        }
+      }
+    },
+    "iPhone Storage": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Память на iPhone"
+          }
+        }
+      }
+    },
+    "used by music": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "занимает музыка"
+          }
+        }
+      }
+    },
+    "Saved Automatically": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Автосохранённое"
+          }
+        }
+      }
+    },
+    "Saved automatically": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сохранено автоматически"
+          }
+        }
+      }
+    },
+    "Temporary Files": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Временные файлы"
+          }
+        }
+      }
+    },
+    "Limit": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Лимит"
+          }
+        }
+      }
+    },
+    "Auto-save limit": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Лимит автосохранения"
+          }
+        }
+      }
+    },
+    "Auto-Save": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Автосохранение"
+          }
+        }
+      }
+    },
+    "Clear Saved Automatically": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Очистить автосохранённое"
+          }
+        }
+      }
+    },
+    "Remove Downloaded": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Удалить скачанное"
+          }
+        }
+      }
+    },
+    "Clear Everything": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Очистить всё"
+          }
+        }
+      }
+    },
+    "Songs stay in your library and play from Telegram. Playlists, likes and history don't change.": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Треки остаются в медиатеке и играют из Telegram. Плейлисты, лайки и история не меняются."
+          }
+        }
+      }
+    },
+    "Unlimited": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Безлимит"
+          }
+        }
+      }
+    },
+    "Songs you listen to aren't saved on this iPhone. Only what you download stays.": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Прослушанное не сохраняется на iPhone. Остаётся только то, что скачано вручную."
+          }
+        }
+      }
+    },
+    "Songs you hear to the end stay on this iPhone. Those you haven't heard for the longest go only when less than 1 GB is free. Downloads don't count.": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Дослушанные до конца треки остаются на iPhone. Давно не слушанные удаляются, только если свободно меньше 1 ГБ. Скачанное вручную в лимит не входит."
+          }
+        }
+      }
+    },
+    "Songs you hear to the end stay on this iPhone. When the limit is reached, those you haven't heard for the longest go. Downloads don't count.": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Дослушанные до конца треки остаются на iPhone. Когда лимит заполнен, удаляются те, что ты дольше всех не слушал. Скачанное вручную в лимит не входит."
+          }
+        }
+      }
+    },
+    "Turn auto-save off?": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Выключить автосохранение?"
+          }
+        }
+      }
+    },
+    "To be removed: %@. Downloads stay.": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Будет удалено: %@. Скачанное вручную останется."
+          }
+        }
+      }
+    },
+    "Turn Off and Remove": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Выключить и удалить"
+          }
+        }
+      }
+    },
+    "Lower the limit to %@?": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Уменьшить лимит до %@?"
+          }
+        }
+      }
+    },
+    "To be removed, not heard for the longest: %@.": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Будут удалены самые давно не слушанные: %@."
+          }
+        }
+      }
+    },
+    "Lower and Remove": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Уменьшить и удалить"
+          }
+        }
+      }
+    },
+    "Clear everything?": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Очистить всё?"
+          }
+        }
+      }
+    },
+    "%@ and temporary files, %@. Nothing will play without a connection until it's downloaded again.": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ и временные файлы, %2$@. Без сети ничего не будет играть, пока не скачаешь снова."
+          }
+        }
+      }
+    },
+    "Clear what was saved automatically?": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Очистить автосохранённое?"
+          }
+        }
+      }
+    },
+    "Remove downloaded songs?": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Удалить скачанное?"
+          }
+        }
+      }
+    },
+    "To be removed: %@. What was saved automatically stays.": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Будет удалено: %@. Автосохранённое останется."
+          }
+        }
+      }
+    },
+    "Keep on iPhone": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Оставить на iPhone"
+          }
+        }
+      }
+    },
+    "Remove from iPhone": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Удалить с iPhone"
+          }
+        }
+      }
+    },
+    "Clearing history leaves saved songs alone.": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Очистка истории не трогает сохранённые треки."
+          }
+        }
+      }
+    },
+    "Clearing": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Очистка"
           }
         }
       }

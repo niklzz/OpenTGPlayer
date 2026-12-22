@@ -23,7 +23,7 @@ final class ScreenSnapshotTests: XCTestCase {
     override func setUp() async throws {
         // The screens keep their sort, filter and grid choices in UserDefaults: start from the defaults.
         for key in ["songSort", "libraryFilter", "libraryOrder", "libraryGrid", "libraryPins", "libraryOffline",
-                    "searchHistory.0", "searchHistory.\(Fixtures.chat)"] {   // recent searches left by UI scenarios
+                    AutoSaveLimit.key, "searchHistory.0", "searchHistory.\(Fixtures.chat)"] {   // recent searches left by UI scenarios
             UserDefaults.standard.removeObject(forKey: key)
         }
         PlayerController.loadsMedia = false   // a staged sample must not reach for its preview
@@ -69,6 +69,15 @@ final class ScreenSnapshotTests: XCTestCase {
     func testPlaylist() async {
         let library = Fixtures.library()
         await snap(NavigationStack { CollectionDetailView(collection: .playlist(library.playlists[0].id)) }, library: library)
+    }
+
+    func testPhoneStorage() async {
+        await snap(NavigationStack { PhoneStorageView(loadTemporary: { 4_000_000 }) }, library: Fixtures.autoSavedLibrary())
+    }
+
+    /// The grey arrow of songs that saved themselves beside the accent one of downloads.
+    func testSongsSavedByThemselves() async {
+        await snap(NavigationStack { SongsListView() }, library: Fixtures.autoSavedLibrary())
     }
 
     func testSongsWithMiniPlayer() async {

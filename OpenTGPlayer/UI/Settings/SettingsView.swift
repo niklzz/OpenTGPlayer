@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// "Account" (v2 prototype), a sheet from the avatar: the Telegram account and its music group, the phone's cache,
+/// "Account" (v2 prototype), a sheet from the avatar: the Telegram account and its music group, the iPhone's storage,
 /// the server, then playback and privacy settings.
 struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
@@ -9,9 +9,9 @@ struct SettingsView: View {
     @AppStorage("streamWhileDownloading") private var streaming = true
     @AppStorage(MetadataPrivacy.lyricsKey) private var onlineLyrics = true
     @State private var confirmLogOut = false
-    @State private var confirmClearDownloads = false
     @State private var confirmClearHistory = false
-    @State private var downloadsSize: Int64 = 0
+    @State private var use = PhoneUse()
+    @State private var temporary: Int64 = 0
 
     var body: some View {
         Form {
@@ -40,7 +40,7 @@ struct SettingsView: View {
                             Text(library.storage?.title ?? String(localized: "Not chosen")).foregroundColor(.secondaryText)
                         }
                     }
-                    HStack { Text("Cache on iPhone"); Spacer(); Text(Format.bytes(downloadsSize)).foregroundColor(.secondaryText) }
+                    storageRow
                     NavigationLink {
                         ServerView()
                     } label: {
@@ -62,6 +62,7 @@ struct SettingsView: View {
                     } label: {
                         Label("Sign In to Telegram", systemImage: "paperplane.fill")
                     }
+                    if use != PhoneUse() { storageRow }   // signed out: the files are still here
                 }
             } header: {
                 Text("Telegram")
@@ -95,13 +96,6 @@ struct SettingsView: View {
             }
 
             Section {
-                Button("Remove All Downloads", role: .destructive) { confirmClearDownloads = true }
-                    .disabled(downloadsSize == 0)
-            } header: {
-                Text("Library")
-            }
-
-            Section {
                 Toggle("Online Lyrics", isOn: $onlineLyrics)
                 Button("Clear History", role: .destructive) { confirmClearHistory = true }
                     .confirmationDialog("Clear listening history and recent searches?", isPresented: $confirmClearHistory,
@@ -117,6 +111,7 @@ struct SettingsView: View {
                 Text("Privacy")
             } footer: {
                 Text("Lyrics searches send song information to LRCLIB when you open lyrics. What you listened to and searched for stays on this iPhone, apart for each music group.")
+                    + Text(verbatim: " ") + Text("Clearing history leaves saved songs alone.")
             }
 
             if telegram.isReady {
@@ -141,20 +136,24 @@ struct SettingsView: View {
         .toolbar {
             ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.fontWeight(.semibold) }
         }
-        .onAppear { downloadsSize = library.downloadsSize() }
-        .onChange(of: library.downloading) { _ in downloadsSize = library.downloadsSize() }
+        .onReceive(library.$songs) { use = PhoneUse($0) }
+        .onAppear { Task { temporary = await TGApi.cacheSize() } }   // back from iPhone Storage too
         .confirmationDialog("Log out of Telegram?", isPresented: $confirmLogOut, titleVisibility: .visible) {
             Button("Log Out", role: .destructive) { telegram.logOut() }
         } message: {
             Text("Your library, playlists and downloads stay on this phone.")
         }
-        .confirmationDialog("Remove all downloaded songs?", isPresented: $confirmClearDownloads, titleVisibility: .visible) {
-            Button("Remove Downloads", role: .destructive) {
-                library.removeAllDownloads()
-                downloadsSize = library.downloadsSize()
+    }
+
+    private var storageRow: some View {
+        NavigationLink {
+            PhoneStorageView()
+        } label: {
+            HStack {
+                Text("iPhone Storage")
+                Spacer()
+                Text(Format.bytes(use.keptBytes + use.autoBytes + temporary)).foregroundColor(.secondaryText)
             }
-        } message: {
-            Text("The songs stay in your library and play from Telegram.")
         }
     }
 }

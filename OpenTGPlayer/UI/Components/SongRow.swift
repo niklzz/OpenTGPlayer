@@ -68,7 +68,7 @@ struct SongRow: View {
     }
 }
 
-/// Where a song plays from (docs/mockups/library-badges.html): downloading, on the phone (accent arrow)
+/// Where a song plays from (docs/mockups/library-badges.html): downloading, on the phone (accent arrow; grey: it saved itself)
 /// or from the TG Library (the cloud).
 struct SongStateIcon: View {
     let song: Song
@@ -79,8 +79,8 @@ struct SongStateIcon: View {
             if library.downloading.contains(song.id) {
                 ProgressView().scaleEffect(0.6)
             } else if song.isDownloaded {
-                Image(systemName: "arrow.down.circle.fill").font(.system(size: 14)).foregroundColor(.accent)
-                    .accessibilityLabel("Downloaded")
+                Image(systemName: "arrow.down.circle.fill").font(.system(size: 14)).foregroundColor(song.isKept ? .accent : .autoSaved)
+                    .accessibilityLabel(song.isKept ? "Downloaded" : "Saved automatically")
             } else {
                 TGCloud(size: 16, filled: true, ink: .bg).foregroundColor(.fg)
             }
@@ -119,9 +119,14 @@ struct SongMenuItems: View {
             Label(song.liked ? "Unlike" : "Like", systemImage: song.liked ? "heart.slash" : "heart")
         }
         Button { onAddToPlaylist(song) } label: { Label("Add to Playlist…", systemImage: "text.badge.plus") }
-        if song.isDownloaded {
+        if song.isKept {
             Button(role: .destructive) { library.removeDownload(song.id) } label: {
                 Label("Remove Download", systemImage: "trash")
+            }
+        } else if song.isDownloaded {
+            Button { library.download(song.id) } label: { Label("Keep on iPhone", systemImage: "arrow.down.circle") }
+            Button(role: .destructive) { library.removeDownload(song.id) } label: {
+                Label("Remove from iPhone", systemImage: "trash")
             }
         } else {
             Button { library.download(song.id) } label: { Label("Download", systemImage: "arrow.down.circle") }

@@ -363,16 +363,44 @@ enum TGApi {
         _ = try? await send(["@type": "deleteFile", "file_id": fileId])
     }
 
-    /// Keeps Telegram's cache of played songs under `limit` bytes, oldest first. Files used in the
-    /// last hour are kept, so the song playing now is never removed.
-    static func trimCache(limit: Int64) async {
+    /// What playing leaves behind: whole songs, and (unknown) the parts of those skipped before they had come.
+    private static let playedTypes = ["fileTypeAudio", "fileTypeDocument", "fileTypeUnknown"]
+
+    /// Keeps Telegram's files of played songs under `limit` bytes, those not used for the longest first.
+    static func trimCache(limit: Int64, keeping path: String?) async {
+        await optimize(size: limit, ttl: 60 * 24 * 60 * 60, immunity: 3600, keeping: path)
+    }
+
+    /// Removes Telegram's files of played songs, all but the one the player reads (`path`).
+    static func clearCache(keeping path: String?) async {
+        // By age, not by size: with nothing left to stay under, the size would take the playing file too.
+        let margin = path == nil ? 0 : 60
+        await optimize(size: 1 << 50, ttl: margin, immunity: margin, keeping: path)
+    }
+
+    /// What Telegram's files of played songs take.
+    static func cacheSize() async -> Int64 {
+        guard let all = try? await send(["@type": "getStorageStatistics", "chat_limit": 0]) else { return 0 }
+        return all.objects("by_chat").flatMap { $0.objects("by_file_type") }
+            .filter { playedTypes.contains($0.object("file_type")?.tdType ?? "") }
+            .reduce(0) { $0 + $1.int64("size") }
+    }
+
+    /// TDLib can't be told to spare one file, and its immunity goes by when a file was written, not used. It does go by
+    /// the time of the last access, so the playing file gets one in the future.
+    private static func optimize(size: Int64, ttl: Int, immunity: Int, keeping path: String?) async {
+        if let path {
+            let times = [timespec(tv_sec: Int(Date().timeIntervalSince1970) + 86_400, tv_nsec: 0),
+                         timespec(tv_sec: 0, tv_nsec: Int(UTIME_OMIT))]   // written: unchanged, TDLib checks it
+            utimensat(AT_FDCWD, path, times, 0)
+        }
         _ = try? await send([
             "@type": "optimizeStorage",
-            "size": limit,
-            "ttl": 60 * 24 * 60 * 60,
+            "size": size,
+            "ttl": ttl,
             "count": 100_000,
-            "immunity_delay": 3600,
-            "file_types": [["@type": "fileTypeAudio"], ["@type": "fileTypeDocument"]],
+            "immunity_delay": immunity,
+            "file_types": playedTypes.map { ["@type": $0] },
             "chat_ids": [Int64](),
             "exclude_chat_ids": [Int64](),
             "return_deleted_file_statistics": false,

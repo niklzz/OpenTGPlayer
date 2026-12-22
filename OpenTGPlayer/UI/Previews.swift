@@ -35,6 +35,10 @@ import SwiftUI
     NavigationStack { CollectionDetailView(collection: .liked) }.fixtureEnvironment(Fixtures.library())
 }
 
+#Preview("iPhone Storage") {
+    NavigationStack { PhoneStorageView(loadTemporary: { 240_000_000 }) }.fixtureEnvironment(Fixtures.autoSavedLibrary())
+}
+
 #Preview("Song rows") {
     let library = Fixtures.library()
     return List(library.songs) { song in

@@ -54,7 +54,7 @@ struct AlbumActionsBar: View {
     private var confirmInfo: AlbumConfirmInfo? {
         guard let album else { return nil }
         return library.albumConfirmInfo(for: album, catalog: catalog, tracks: tracks, counts: counts,
-                                        hasDownloads: fileSongs.contains(where: \.isDownloaded))
+                                        hasDownloads: fileSongs.contains(where: \.isKept))
     }
 
     private var isDownloading: Bool {
@@ -179,7 +179,7 @@ struct AlbumActionsBar: View {
         for song in candidates where !song.isSample {
             let key = song.trackUid ?? song.id
             guard seen.insert(key).inserted else { continue }
-            if !song.isDownloaded { library.download(song.id) }
+            if !song.isKept { library.download(song.id) }
         }
     }
 
@@ -388,7 +388,7 @@ struct AlbumDownloadButton: View {
             default: break
             }
         }
-        let have = songs.filter(\.isDownloaded).count
+        let have = songs.filter(\.isKept).count
         if songs.contains(where: { library.downloading.contains($0.id) }) { return .loading(Double(have) / Double(max(songs.count, 1))) }
         if !songs.isEmpty && have == songs.count { return .onPhone }
         if have > 0 { return .partPhone(Double(have) / Double(songs.count)) }
@@ -431,7 +431,7 @@ struct AlbumDownloadButton: View {
         }
     }
 
-    private func download() { songs.filter { !$0.isDownloaded }.forEach { library.download($0.id) } }
+    private func download() { songs.filter { !$0.isKept }.forEach { library.download($0.id) } }
 
     @ViewBuilder
     private func icon(_ step: Step) -> some View {

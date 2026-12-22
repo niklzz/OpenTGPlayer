@@ -42,7 +42,7 @@ extension LibraryStore {
         let artistName = artist(album.topicId)?.name ?? catalog?.artist ?? songs.first?.displayArtist ?? ""
         let cover = catalog?.artwork ?? album.coverURL ?? songs.first?.artworkURL
         return AlbumConfirmInfo(album: album, catalog: catalog, artist: artistName, cover: cover, counts: resolved,
-                                hasDownloads: hasDownloads ?? songs.contains(where: \.isDownloaded))
+                                hasDownloads: hasDownloads ?? songs.contains(where: \.isKept))
     }
 }
 

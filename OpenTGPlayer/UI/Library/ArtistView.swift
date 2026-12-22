@@ -148,7 +148,7 @@ struct ArtistView: View {
         Button { player.playNext(tracks) } label: { Label("Play Next", systemImage: "text.insert") }
         Button { player.playLast(tracks) } label: { Label("Play Last", systemImage: "text.append") }
         Button {
-            tracks.filter { !$0.isDownloaded }.forEach { library.download($0.id) }
+            tracks.filter { !$0.isKept }.forEach { library.download($0.id) }
         } label: { Label("Download Album", systemImage: "arrow.down.circle") }
     }
 

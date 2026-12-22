@@ -114,7 +114,7 @@ struct AlbumDownloadCard: View {
     @State private var confirmRemove = false
 
     var body: some View {
-        let done = songs.filter(\.isDownloaded).count
+        let done = songs.filter(\.isKept).count
         let busy = songs.contains { library.downloading.contains($0.id) }
         let all = !songs.isEmpty && done == songs.count
         HStack(spacing: 8) {
@@ -131,7 +131,7 @@ struct AlbumDownloadCard: View {
             Spacer(minLength: 4)
             if !busy {
                 Button(all ? "Remove" : "Download All") {
-                    if all { confirmRemove = true } else { songs.filter { !$0.isDownloaded }.forEach { library.download($0.id) } }
+                    if all { confirmRemove = true } else { songs.filter { !$0.isKept }.forEach { library.download($0.id) } }
                 }
                 .appFont(14, .semibold)
                 .foregroundColor(.accent)
@@ -156,7 +156,13 @@ struct DownloadSwipe: View {
 
     var body: some View {
         if song.isDownloaded {
-            Button(role: .destructive) { library.removeDownload(song.id) } label: { Label("Remove Download", systemImage: "trash") }
+            Button(role: .destructive) { library.removeDownload(song.id) } label: {
+                Label(song.isKept ? "Remove Download" : "Remove from iPhone", systemImage: "trash")
+            }
+            if !song.isKept {
+                Button { library.download(song.id) } label: { Label("Keep on iPhone", systemImage: "arrow.down.circle") }
+                    .tint(.green)
+            }
         } else if !library.downloading.contains(song.id) {
             Button { library.download(song.id) } label: { Label("Download", systemImage: "arrow.down.circle") }
                 .tint(.green)

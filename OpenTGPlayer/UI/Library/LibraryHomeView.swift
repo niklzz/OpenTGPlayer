@@ -489,7 +489,7 @@ struct LibraryHomeView: View {
             }
             // Albums carry their badge on the cover; playlists say here that some of their songs are on the phone.
             if entry.kind == .playlist, entry.collection != .downloaded,
-               songs(of: entry).contains(where: \.isDownloaded) {
+               songs(of: entry).contains(where: \.isKept) {
                 Image(systemName: "arrow.down.circle.fill")
                     .font(.system(size: size))
                     .foregroundColor(.accent)

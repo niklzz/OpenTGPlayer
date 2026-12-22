@@ -12,6 +12,7 @@ extension Color {
     static let fg3 = Color(UIColor.tertiaryLabel)
     static let fill = Color(UIColor.tertiarySystemFill)
     static let mini = Color(dark: 0x242426, light: 0xF5F5F7)
+    static let autoSaved = Color(UIColor.systemGray)   // the arrow of a song that saved itself (docs/mockups/auto-cache.html)
     static let card = bg2
     static let raised = Color(UIColor.systemGray5)
     static let secondaryText = fg2

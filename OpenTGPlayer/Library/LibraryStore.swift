@@ -97,7 +97,8 @@ final class LibraryStore: ObservableObject {
         // Libraries from before the storage forum: the columns are added once, the error after that is expected.
         for column in ["topic_id INTEGER DEFAULT 0", "reply_to INTEGER DEFAULT 0", "media_album_id INTEGER DEFAULT 0",
                        "tm_id TEXT", "file_unique_id TEXT", "track_no INTEGER DEFAULT 0", "album_key TEXT", "track_uid TEXT", "thumb_remote TEXT",
-                       "live INTEGER DEFAULT 0"] {   // added by songArrived, no sync has been past it yet
+                       "live INTEGER DEFAULT 0",   // added by songArrived, no sync has been past it yet
+                       "auto_saved INTEGER DEFAULT 0", "last_heard REAL DEFAULT 0"] {   // see "Saved by themselves"
             db.exec("ALTER TABLE songs ADD COLUMN \(column)")
         }
         db.exec("ALTER TABLE albums ADD COLUMN itunes_id INTEGER")
@@ -146,6 +147,8 @@ final class LibraryStore: ObservableObject {
     private static let loader = DispatchQueue(label: "library.loader", qos: .userInitiated)
     /// The newest read asked for, by kind: an older one that finishes later is dropped.
     private var tickets: [String: Int] = [:]
+    /// The newest read already applied, by kind; behind `tickets` while one is on its way.
+    private var applied: [String: Int] = [:]
 
     /// Reads off the main thread, then hands the result to `apply` on it, unless a newer read of the kind was asked for.
     private func load<T>(_ kind: String, _ read: @escaping (SQLiteDB) -> T, apply: @escaping @MainActor (T) -> Void) {
@@ -156,6 +159,7 @@ final class LibraryStore: ObservableObject {
             let value = read(reader)
             Task { @MainActor [weak self] in
                 guard let self, self.tickets[kind] == ticket else { return }
+                self.applied[kind] = ticket
                 apply(value)
             }
         }
@@ -316,7 +320,7 @@ final class LibraryStore: ObservableObject {
             guard let song = ownedSong(track) else { continue }
             inTG += 1
             // A duplicate message of the same recording may be the downloaded copy.
-            if song.isDownloaded || cardSongs.contains(where: { Self.sameRecording($0, song) && $0.isDownloaded }) {
+            if song.isKept || cardSongs.contains(where: { Self.sameRecording($0, song) && $0.isKept }) {
                 onPhone += 1
             }
         }
@@ -328,7 +332,7 @@ final class LibraryStore: ObservableObject {
         for song in songs(in: .album(album.id)) {
             let key = song.trackUid.map { "u:\($0)" }
                 ?? (song.trackNo > 0 ? "n:\(song.trackNo)" : "m:\(song.messageId)")
-            recordings[key] = recordings[key, default: false] || song.isDownloaded
+            recordings[key] = recordings[key, default: false] || song.isKept
         }
         let onPhone = recordings.values.filter { $0 }.count
         return AlbumCounts(total: max(total ?? 0, 0), inTG: recordings.count, onPhone: onPhone)
@@ -407,10 +411,18 @@ final class LibraryStore: ObservableObject {
         }
     }
 
-    private func mutate(_ id: String, _ change: (inout Song) -> Void) {
-        guard let index = index.positions[id], songs.indices.contains(index) else { return }
-        change(&songs[index])
+    /// Changes songs in memory as the database already has them, in one go: each change of `songs` redraws every tab.
+    private func mutate(_ ids: [String], _ change: (inout Song) -> Void) {
+        let positions = ids.compactMap { index.positions[$0] }.filter(songs.indices.contains)
+        if !positions.isEmpty {
+            var updated = songs
+            for position in positions { change(&updated[position]) }
+            songs = updated
+        }
+        // A read of the library on its way may have missed what was just written, and would put the old state back.
+        if tickets["library"] != applied["library"] { reloadLibrary() }
     }
+    private func mutate(_ id: String, _ change: (inout Song) -> Void) { mutate([id], change) }
 
     // MARK: Likes
 
@@ -1183,27 +1195,19 @@ final class LibraryStore: ObservableObject {
     }
 
     func download(_ id: String) {
-        guard let song = song(id), !song.isDownloaded, !downloading.contains(id) else { return }
+        guard let song = song(id), !song.isKept, !downloading.contains(id) else { return }
+        if localURL(for: song) != nil { return keep(id) }   // it had saved itself: the file is here already
         downloading.insert(id)
         Log.info("download", "start \(id) \"\(song.title)\"")
         Task {
             defer { downloading.remove(id) }
             do {
+                // Being saved by itself this very moment: that file will do.
+                while saving.contains(id) { try await Task.sleep(nanoseconds: 100_000_000) }
+                if let now = self.song(id), localURL(for: now) != nil { return keep(id) }
                 let file = try await TGApi.audioFile(chatId: song.chatId, messageId: song.messageId)
-                let fileId = file.int("id")
-                let path = try await TGApi.downloadWhole(fileId: fileId)
-                let name = "\(song.id).\(song.fileExtension)"
-                let target = Self.musicFolder.appendingPathComponent(name)
-                try? FileManager.default.removeItem(at: target)
-                try FileManager.default.copyItem(at: URL(fileURLWithPath: path), to: target)
-                db.run("UPDATE songs SET local_file = ? WHERE id = ?", [name, id])
-                mutate(id) { $0.localFile = name }
+                try await store(song, fileId: file.int("id"), auto: false)
                 Log.info("download", "done \(id)")
-                // The song now lives in Music; Telegram's copy would only take the space twice.
-                // Not while it's playing from that copy: the cache limit removes it later.
-                if PlayerController.shared.current?.id != id {
-                    await TGApi.deleteLocalFile(fileId: fileId)
-                }
             } catch {
                 downloadError = "Couldn't download \(song.title): \(TelegramService.friendly(error))"
                 Log.error("download", "\(id) failed: \(error)")
@@ -1211,22 +1215,165 @@ final class LibraryStore: ObservableObject {
         }
     }
 
-    func removeDownload(_ id: String) {
-        guard let file = song(id)?.localFile else { return }
-        try? FileManager.default.removeItem(at: Self.musicFolder.appendingPathComponent(file))
-        db.run("UPDATE songs SET local_file = NULL WHERE id = ?", [id])
-        mutate(id) { $0.localFile = nil }
-    }
-
-    func removeAllDownloads() {
-        for song in songs where song.isDownloaded { removeDownload(song.id) }
-    }
-
-    func downloadsSize() -> Int64 {
-        let files = (try? FileManager.default.contentsOfDirectory(at: Self.musicFolder, includingPropertiesForKeys: [.fileSizeKey])) ?? []
-        return files.reduce(Int64(0)) { total, url in
-            total + Int64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+    /// Puts Telegram's copy of a song into Music, then into the database: closed in between, the next time does both again.
+    private func store(_ song: Song, fileId: Int, auto: Bool) async throws {
+        let path = try await TGApi.downloadWhole(fileId: fileId)
+        let id = song.id, name = "\(id).\(song.fileExtension)"
+        let target = Self.musicFolder.appendingPathComponent(name)
+        try await Self.place(URL(fileURLWithPath: path), at: target)
+        // A download asked for meanwhile stays a download; a song deleted meanwhile leaves no file.
+        db.run("UPDATE songs SET auto_saved = CASE WHEN ? AND (local_file IS NULL OR auto_saved) THEN 1 ELSE 0 END, local_file = ? WHERE id = ?",
+               [auto, name, id])
+        var saved: Bool?
+        db.query("SELECT auto_saved FROM songs WHERE id = ?", [id]) { row in saved = row.bool(0) }
+        guard let saved else {
+            try? FileManager.default.removeItem(at: target)
+            return
         }
+        Self.setBackup(target, !saved)
+        mutate(id) { $0.localFile = name; $0.autoSaved = saved }
+        // The song now lives in Music; Telegram's copy would only take the space twice.
+        // Not while it's playing from that copy: the cache limit removes it later.
+        let player = PlayerController.shared
+        if player.current?.id != id, player.streamingPath != path {
+            await TGApi.deleteLocalFile(fileId: fileId)
+        }
+    }
+
+    /// Off the main thread. A copy beside, then a rename: the file in Music is always whole, whoever else writes it.
+    private nonisolated static func place(_ source: URL, at target: URL) async throws {
+        let part = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: part) }
+        try FileManager.default.copyItem(at: source, to: part)
+        guard rename(part.path, target.path) == 0 else { throw CocoaError(.fileWriteUnknown) }
+    }
+
+    /// Downloads go into the iPhone's backup; what saved itself doesn't.
+    private nonisolated static func setBackup(_ file: URL, _ included: Bool) {
+        var file = file, values = URLResourceValues()
+        values.isExcludedFromBackup = !included
+        try? file.setResourceValues(values)
+    }
+
+    func removeDownload(_ id: String) { removeFromPhone([id]) }
+
+    /// Takes the files off this iPhone; the songs stay in the library and play from Telegram. The file that is playing
+    /// goes once the player has left it (`playerLeft`).
+    func removeFromPhone(_ ids: [String]) {
+        guard !ids.isEmpty else { return }
+        let playing = PlayerController.shared.current?.id
+        var files: [String] = []
+        db.transaction {
+            for id in ids {
+                db.query("SELECT local_file FROM songs WHERE id = ?", [id]) { row in
+                    guard let file = row.string(0) else { return }
+                    if id == playing { removeLater[id] = file } else { files.append(file) }
+                }
+                db.run("UPDATE songs SET local_file = NULL, auto_saved = 0 WHERE id = ?", [id])
+            }
+        }
+        for file in files { try? FileManager.default.removeItem(at: Self.musicFolder.appendingPathComponent(file)) }
+        mutate(ids) { $0.localFile = nil; $0.autoSaved = false }
+    }
+
+    /// Files of songs taken off the phone while they played, by song.
+    // ponytail: in memory only, the app closed before the song ends leaves one file behind till the song is saved again
+    private var removeLater: [String: String] = [:]
+
+    /// The player has let go of what it played: `playing` is the song it is on now.
+    func playerLeft(playing: String?) {
+        for (id, file) in removeLater where id != playing {
+            removeLater[id] = nil
+            var saved = false   // again, meanwhile
+            db.query("SELECT 1 FROM songs WHERE id = ? AND local_file IS NOT NULL", [id]) { _ in saved = true }
+            if !saved { try? FileManager.default.removeItem(at: Self.musicFolder.appendingPathComponent(file)) }
+        }
+    }
+
+    // MARK: Saved by themselves (decisions/2026-12-23-047)
+    // A song heard to its end stays on the phone (auto_saved = 1) till the room for such songs is over; then those not
+    // heard for the longest go (last_heard). Downloads are apart: never counted, never removed by themselves.
+
+    /// Free room on the iPhone (tests set it). nil: unknown.
+    var freeSpace: () -> Int64? = {
+        let home = URL(fileURLWithPath: NSHomeDirectory())
+        let free = try? home.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage
+        return free.flatMap { $0 > 0 ? $0 : nil }   // the simulator says 0
+    }
+    /// Below this much free room songs go whatever the limit is.
+    static let roomToLeave: Int64 = 1_000_000_000
+    /// Songs being saved right now: their Telegram download must not be cancelled.
+    private(set) var saving: Set<String> = []
+
+    /// Heard to its end, just now. Not in `listens`: that counts from half a song, and Clear History empties it.
+    func markHeard(_ id: String) {
+        db.run("UPDATE songs SET last_heard = ? WHERE id = ?", [Date().timeIntervalSince1970, id])
+    }
+
+    /// Keeps a song that was streamed to its end, once the player has left it: its file is Telegram's already.
+    func autoSave(_ id: String, fileId: Int) {
+        guard AutoSaveLimit.current != .off, let song = song(id), !downloading.contains(id), !saving.contains(id),
+              localURL(for: song) == nil else { return }
+        saving.insert(id)
+        Task {
+            let background = UIApplication.shared.beginBackgroundTask(withName: "auto-save")
+            defer {
+                saving.remove(id)
+                UIApplication.shared.endBackgroundTask(background)
+            }
+            do {
+                try await store(song, fileId: fileId, auto: true)
+                Log.info("autosave", "saved \(id) \"\(song.title)\", \(Format.bytes(song.size))")
+                trimAutoSaved()
+            } catch {
+                Log.warn("autosave", "\(id) not saved: \(error)")   // heard again, it's tried again
+            }
+        }
+    }
+
+    /// A song that saved itself becomes a download: the same file, nothing to fetch.
+    private func keep(_ id: String) {
+        guard let file = song(id)?.localFile else { return }
+        db.run("UPDATE songs SET auto_saved = 0 WHERE id = ?", [id])
+        Self.setBackup(Self.musicFolder.appendingPathComponent(file), true)
+        mutate(id) { $0.autoSaved = false }
+        Log.info("autosave", "kept \(id)")
+    }
+
+    /// The songs over `limit` (or needed to leave the iPhone some room), those not heard for the longest first. Never the
+    /// one playing, nor the one a sample returns to.
+    func autoSavedExcess(limit: AutoSaveLimit) -> [(id: String, size: Int64)] {
+        var files: [(id: String, size: Int64)] = []
+        db.query("SELECT id, size FROM songs WHERE local_file IS NOT NULL AND auto_saved = 1 ORDER BY last_heard, id") { row in
+            files.append((row.string(0) ?? "", row.int64(1)))
+        }
+        guard !files.isEmpty else { return [] }
+        let total = files.reduce(Int64(0)) { $0 + $1.size }
+        var over = total - limit.bytes
+        if let free = freeSpace() { over = max(over, Self.roomToLeave - free) }
+        let player = PlayerController.shared
+        let busy = [player.current?.id, player.returnSong?.id]
+        var excess: [(id: String, size: Int64)] = []
+        for file in files where !busy.contains(file.id) {
+            guard over > 0 else { break }
+            excess.append(file)
+            over -= file.size
+        }
+        return excess
+    }
+
+    func trimAutoSaved() {
+        let excess = autoSavedExcess(limit: .current)
+        guard !excess.isEmpty else { return }
+        Log.info("autosave", "removing \(excess.count) not heard for the longest, \(Format.bytes(excess.reduce(0) { $0 + $1.size }))")
+        removeFromPhone(excess.map(\.id))
+    }
+
+    /// The Clear buttons: what saved itself, what you downloaded, or both.
+    func clearPhone(auto: Bool, kept: Bool) {
+        let ids = songs.filter { $0.isDownloaded && ($0.autoSaved ? auto : kept) }.map(\.id)
+        Log.info("autosave", "clearing \(ids.count) songs, auto \(auto), downloads \(kept)")
+        removeFromPhone(ids)
     }
 
     // MARK: Lyrics
@@ -1336,7 +1483,7 @@ extension LibraryStore {
             return false
         }
         let songs = songs(in: .album(album.id))
-        songs.forEach { removeDownload($0.id) }
+        removeFromPhone(songs.filter(\.isDownloaded).map(\.id))
         PlayerController.shared.dropFromQueue(Set(songs.map(\.id)))
         db.run("INSERT OR REPLACE INTO hidden VALUES('album', ?, ?)", [album.id, album.title])
         reloadAfterHiding()
@@ -1357,15 +1504,16 @@ extension LibraryStore {
             return false
         }
         let songs = songs(in: .album(album.id))
-        guard songs.contains(where: \.isDownloaded) else { return false }
-        songs.forEach { removeDownload($0.id) }
+        let kept = songs.filter(\.isKept).map(\.id)   // what saved itself stays, Account → iPhone Storage clears it
+        guard !kept.isEmpty else { return false }
+        removeFromPhone(kept)
         ToastCenter.shared.show(.done, String(localized: "Downloads removed"), album.title)
         return true
     }
 
     func hide(_ artist: Artist) {
         let songs = songs(in: .artist(artist.id))
-        songs.forEach { removeDownload($0.id) }
+        removeFromPhone(songs.filter(\.isDownloaded).map(\.id))
         PlayerController.shared.dropFromQueue(Set(songs.map(\.id)))
         db.run("INSERT OR REPLACE INTO hidden VALUES('artist', ?, ?)", [String(artist.id), artist.name])
         reloadAfterHiding()
@@ -1512,7 +1660,7 @@ struct LibraryIndex {
         db.query("""
         SELECT s.id, s.chat_id, s.message_id, s.title, s.artist, COALESCE(a.title, s.album), s.duration, s.file_name, s.mime,
                s.size, s.date, s.added_at, s.artwork_url, s.artwork_checked, s.liked, s.liked_at, s.local_file,
-               s.topic_id, s.album_key, s.track_no, a.cover_file, s.track_uid, s.thumb_remote, tc.url, ta.album
+               s.topic_id, s.album_key, s.track_no, a.cover_file, s.track_uid, s.thumb_remote, tc.url, ta.album, s.auto_saved
         FROM songs s LEFT JOIN albums a ON a.chat_id = s.chat_id AND a.key = s.album_key
         LEFT JOIN track_covers tc ON tc.uid = s.track_uid
         LEFT JOIN track_albums ta ON ta.uid = s.track_uid
@@ -1530,7 +1678,7 @@ struct LibraryIndex {
                 // else Telegram's thumbnail of the audio (320 px). Never a lookup by the song's name: another edition.
                 artworkURL: cover ?? row.string(23) ?? row.string(22).map { ImageCache.telegramThumb + $0 },
                 liked: row.bool(14), likedAt: row.double(15), localFile: row.string(16),
-                topicId: topic, albumKey: albumKey, trackNo: row.int(19), trackUid: row.string(21),
+                autoSaved: row.bool(25), topicId: topic, albumKey: albumKey, trackNo: row.int(19), trackUid: row.string(21),
                 recordedOn: row.string(24)))
         }
 

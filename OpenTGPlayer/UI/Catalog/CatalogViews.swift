@@ -203,8 +203,9 @@ struct StateBadge: View {
     var body: some View {
         Group {
             switch state {
-            case .downloaded:
-                Image(systemName: "arrow.down.circle.fill").foregroundColor(.accent).accessibilityLabel("Downloaded")
+            case .downloaded(let song):
+                Image(systemName: "arrow.down.circle.fill").foregroundColor(song.isKept ? .accent : .autoSaved)
+                    .accessibilityLabel(song.isKept ? "Downloaded" : "Saved automatically")
             case .inLibrary:
                 TGCloud(size: 22).foregroundColor(.secondaryText)
             case .requested(let status):
@@ -337,7 +338,8 @@ struct CatalogTrackRow: View {
                 requests.retry(request)
             }
         case .inLibrary(let song): library.download(song.id)  // the TG cloud: keep it on this phone
-        case .downloaded(let song): play(song)
+        case .downloaded(let song):   // the grey arrow: keep it, as from the cloud
+            if song.isKept { play(song) } else { library.download(song.id) }
         default: break
         }
     }
@@ -467,7 +469,7 @@ struct CatalogAlbumView: View {
                                 onRemoved: { dismiss() })
                     .padding(.top, 16)
                 if offline {
-                    OfflineSubsetNote(onPhone: counts.onPhone, total: counts.total).padding(.top, 12)
+                    OfflineSubsetNote(onPhone: owned.filter(\.isDownloaded).count, total: counts.total).padding(.top, 12)
                 }
                 if library.storage == nil {
                     noteBlock(title: String(localized: "Telegram isn't connected"),

@@ -76,6 +76,8 @@ struct QueueState {
 struct ListenCounter {
     private(set) var heard: Double = 0
     private(set) var counted = false
+    /// Heard to its end: 90 % of it has played. Not the song's end: a seek gets there too.
+    private(set) var through = false
     private var last: Double?
 
     mutating func reset() { self = ListenCounter() }
@@ -83,10 +85,11 @@ struct ListenCounter {
     /// Feeds the playing position; true once, when the song has been heard enough.
     mutating func advance(to time: Double, duration: Double) -> Bool {
         defer { last = time }
-        guard let last, !counted else { return false }
+        guard let last else { return false }
         let step = time - last
         if step > 0 && step < 2 { heard += step }
-        guard duration >= 30, heard >= min(duration / 2, 240) else { return false }
+        if duration > 0 && heard >= duration * 0.9 { through = true }
+        guard !counted, duration >= 30, heard >= min(duration / 2, 240) else { return false }
         counted = true
         return true
     }
@@ -127,8 +130,16 @@ final class PlayerController: ObservableObject {
     private var currentFileSongId: String?
     private var nextEntryId = 0
     private var listen = ListenCounter()
+    /// The loaded song has been heard to its end: it is saved once the player leaves it.
+    private var heardThrough = false
+    /// The Telegram file the player reads, if it does: cleaning up must leave it alone.
+    var streamingPath: String? {
+        currentFileId.flatMap { FileHub.shared.file($0)?.object("local")?.string("path") }.flatMap { $0.isEmpty ? nil : $0 }
+    }
     /// Where a full listen goes (tests catch it here).
     var recordListen: (String, SongCollection?) -> Void = { LibraryStore.shared.recordListen(songId: $0, collection: $1) }
+    var recordHeardThrough: (String) -> Void = { LibraryStore.shared.markHeard($0) }
+    var saveHeard: (String, Int) -> Void = { LibraryStore.shared.autoSave($0, fileId: $1) }
     /// What the listener asked for: play or pause. An interruption that ends resumes only when this is set.
     private(set) var wantsPlayback = false {
         didSet {
@@ -376,6 +387,8 @@ final class PlayerController: ObservableObject {
             streamLoader?.cancelAll()
             streamLoader = nil
             player.replaceCurrentItem(with: nil)
+            heardThrough = false
+            LibraryStore.shared.playerLeft(playing: nil)
             isLoading = false
             clock.time = 0
             duration = 0
@@ -548,8 +561,12 @@ final class PlayerController: ObservableObject {
         streamLoader?.cancelAll()
         streamLoader = nil
         player.replaceCurrentItem(with: nil)
+        // Only now: while it played, asking for the whole file could have moved the download from where the player reads.
+        if heardThrough, let old = currentFileId, let oldSong = currentFileSongId { saveHeard(oldSong, old) }
+        heardThrough = false
+        LibraryStore.shared.playerLeft(playing: song.id)
         if let old = currentFileId, let oldSong = currentFileSongId, oldSong != song.id,
-           !LibraryStore.shared.downloading.contains(oldSong) {
+           !LibraryStore.shared.downloading.contains(oldSong), !LibraryStore.shared.saving.contains(oldSong) {
             Task { await TGApi.cancelDownload(fileId: old) }
         }
         currentFileId = nil
@@ -689,9 +706,17 @@ final class PlayerController: ObservableObject {
         }
     }
 
-    /// Counts the current song into the listening history once it has been heard through; samples never count.
+    /// Counts the current song into the listening history once enough of it has played, and notes when it was heard to
+    /// its end; samples never count.
     func heard(_ seconds: Double) {
-        guard isPlaying, let song = current, !song.isSample, listen.advance(to: seconds, duration: duration) else { return }
+        guard isPlaying, let song = current, !song.isSample else { return }
+        let wasThrough = listen.through
+        let counts = listen.advance(to: seconds, duration: duration)
+        if listen.through && !wasThrough {
+            heardThrough = true
+            recordHeardThrough(song.id)
+        }
+        guard counts else { return }
         let collection = state.collection ?? song.albumKey.map(SongCollection.album)
         Log.info("player", "listened \(song.id) from \(collection?.historyKey ?? "-")")
         recordListen(song.id, collection)

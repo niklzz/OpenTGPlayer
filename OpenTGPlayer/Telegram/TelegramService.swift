@@ -40,8 +40,8 @@ final class TelegramService: ObservableObject {
     private static let photoFile = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("account-photo.jpg")
 
-    /// Most space Telegram's cache of played (not downloaded) songs may take.
-    static let cacheLimit: Int64 = 1024 * 1024 * 1024
+    /// Most space Telegram's files of played songs may take. Little: what was heard to its end is saved apart (LibraryStore).
+    static let cacheLimit: Int64 = 300_000_000
 
     /// The app's own API ID and hash, set at build time (Config/Secrets.xcconfig → Info.plist).
     private static let builtIn: (id: Int, hash: String)? = {
@@ -173,7 +173,8 @@ final class TelegramService: ObservableObject {
             // Once per launch: played songs stay cached by Telegram, so keep that cache bounded.
             if !cacheTrimmed {
                 cacheTrimmed = true
-                Task { await TGApi.trimCache(limit: Self.cacheLimit) }
+                LibraryStore.shared.trimAutoSaved()
+                Task { await TGApi.trimCache(limit: Self.cacheLimit, keeping: PlayerController.shared.streamingPath) }
             }
         case "authorizationStateClosed":
             running = false

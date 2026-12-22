@@ -79,8 +79,10 @@ struct ScenarioView: View {
     private static func makeLibrary(_ scenario: String) -> LibraryStore {
         let library = scenario == "playlist" ? Fixtures.offlinePlaylist()
             : scenario == "album" ? Fixtures.albumLibrary()
+            : scenario == "phoneStorage" ? Fixtures.autoSavedLibrary()
             : scenario.hasPrefix("main") ? Fixtures.mainLibrary()
             : Fixtures.library(empty: !["search", "searchMine", "order", "player", "albumSheet"].contains(scenario))
+        if scenario == "phoneStorage" { UserDefaults.standard.removeObject(forKey: AutoSaveLimit.key) }
         if scenario.hasPrefix("main") || scenario == "searchMine" {
             UserDefaults.standard.removeObject(forKey: "libraryOffline")
             UserDefaults.standard.removeObject(forKey: "libraryFilter")
@@ -144,6 +146,12 @@ struct ScenarioView: View {
                             Text("\(player.current?.title ?? "-")|\(player.index + 1)/\(player.queue.count)|\(player.isPlaying ? "play" : "pause")")
                                 .accessibilityIdentifier("playerState")
                         }
+                    }
+            case "phoneStorage":
+                PhoneStorageView(loadTemporary: { 0 })
+                    .safeAreaInset(edge: .bottom) {
+                        let use = PhoneUse(library.songs)
+                        Text("auto \(use.auto), kept \(use.kept)").accessibilityIdentifier("phoneUse")
                     }
             case "order":
                 VStack {

@@ -16,6 +16,13 @@ enum Fixtures {
         LibraryStore(path: database(empty: empty), readAllNow: true)
     }
 
+    /// The full library with two songs on the phone that saved themselves, next to the three downloaded ones.
+    static func autoSavedLibrary() -> LibraryStore {
+        let path = database()
+        SQLiteDB(path: path).run("UPDATE songs SET local_file = message_id || '.m4a', auto_saved = 1, last_heard = message_id WHERE message_id IN (101, 201)")
+        return LibraryStore(path: path, readAllNow: true)
+    }
+
     /// A new database file with the library's schema, filled unless `empty`; tests may add rows before reading it.
     static func database(empty: Bool = false) -> String {
         let path = NSTemporaryDirectory() + "fixture-\(UUID().uuidString).sqlite"

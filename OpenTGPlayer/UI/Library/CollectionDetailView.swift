@@ -218,7 +218,7 @@ struct CollectionDetailView: View {
                     .foregroundColor(.fg2)
                     .padding(.top, 4)
             } else {
-                let downloaded = all.filter(\.isDownloaded).count
+                let downloaded = all.filter(\.isKept).count   // yours; what saved itself shows on its row
                 Text([Format.songCount(all.count), Format.length(seconds: all.reduce(0) { $0 + $1.duration }),
                       downloaded > 0 ? String(localized: "\(downloaded) downloaded") : nil].compactMap { $0 }.joined(separator: " · "))
                     .appFont(13)

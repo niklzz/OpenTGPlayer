@@ -17,6 +17,7 @@ struct Song: Identifiable, Hashable {
     var liked: Bool
     var likedAt: Double
     var localFile: String?
+    var autoSaved = false        // the file is here because you heard the song to its end: it may go by itself
     // In a storage forum: the artist's topic, the album (nil: the artist's Singles), track number (0: none).
     var topicId: Int64 = 0
     var albumKey: String? = nil
@@ -31,7 +32,11 @@ struct Song: Identifiable, Hashable {
 
     var displayArtist: String { artist.isEmpty ? "Unknown Artist" : artist }
 
+    /// On this iPhone, downloaded or saved by itself: plays without a connection.
     var isDownloaded: Bool { localFile != nil }
+
+    /// Downloaded by you: never removed by itself. What the "iPhone n/m" counters and the download buttons go by.
+    var isKept: Bool { localFile != nil && !autoSaved }
 
     /// The file extension the audio is in.
     var fileExtension: String {
@@ -129,7 +134,41 @@ enum SongSort: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
-/// How many tracks a release has and how many of them are in Telegram and on this iPhone.
+/// How much room the songs heard to their end may take (docs/mockups/auto-cache.html): the stops of the slider.
+enum AutoSaveLimit: Int, CaseIterable {
+    case off, gb1, gb2, gb5, gb10, unlimited
+
+    static let key = "autoSaveLimit"
+    static let standard = AutoSaveLimit.gb2
+    static var current: AutoSaveLimit {
+        (UserDefaults.standard.object(forKey: key) as? Int).flatMap(AutoSaveLimit.init) ?? standard
+    }
+
+    var bytes: Int64 {
+        switch self {
+        case .off: return 0
+        case .gb1: return 1_000_000_000   // decimal, as Format.bytes and iOS Settings count
+        case .gb2: return 2_000_000_000
+        case .gb5: return 5_000_000_000
+        case .gb10: return 10_000_000_000
+        case .unlimited: return .max
+        }
+    }
+}
+
+/// What the songs on this iPhone take, downloaded and saved by themselves apart.
+struct PhoneUse: Equatable {
+    var kept = 0, keptBytes: Int64 = 0
+    var auto = 0, autoBytes: Int64 = 0
+
+    init(_ songs: [Song] = []) {
+        for song in songs where song.isDownloaded {
+            if song.autoSaved { auto += 1; autoBytes += song.size } else { kept += 1; keptBytes += song.size }
+        }
+    }
+}
+
+/// How many tracks a release has and how many of them are in Telegram and downloaded on this iPhone (`Song.isKept`).
 /// `total` is 0 when the release size isn't known: counts then show without a denominator.
 struct AlbumCounts: Equatable, Hashable {
     var total: Int

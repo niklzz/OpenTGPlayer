@@ -200,6 +200,9 @@ final class LibraryStore: ObservableObject {
     func artist(_ topicId: Int64) -> Artist? { artists.first { $0.id == topicId } }
     func albums(of topicId: Int64) -> [Album] { albums.filter { $0.topicId == topicId } }
 
+    /// When the artist's last song was added; 0 without songs.
+    func lastAdded(artist topicId: Int64) -> Double { index.newest[topicId] ?? 0 }
+
     private func reloadPlaylists() {
         load("playlists", Self.readPlaylists) { [weak self] in self?.playlists = $0 }
     }
@@ -1611,6 +1614,7 @@ struct LibraryIndex {
     var positions: [String: Int] = [:]      // song id
     var byAlbum: [String: [Int]] = [:]      // track order
     var byArtist: [Int64: [Int]] = [:]      // albums newest first (the order of their cards), each in track order, then Singles
+    var newest: [Int64: Double] = [:]       // when an artist's last song was added
     var byTrackUid: [String: Int] = [:]     // the newest song with this #tr_ id
     var search: Search?                     // nil only for the first frame at launch
 
@@ -1687,6 +1691,7 @@ struct LibraryIndex {
             index.positions[song.id] = position
             if let key = song.albumKey { index.byAlbum[key, default: []].append(position) }
             index.byArtist[song.topicId, default: []].append(position)
+            if index.newest[song.topicId] == nil { index.newest[song.topicId] = song.addedAt }   // the newest come first
             if let uid = song.trackUid, index.byTrackUid[uid] == nil { index.byTrackUid[uid] = position }
         }
         let trackOrder = { (a: Int, b: Int) in LibraryStore.trackOrder(songs[a], songs[b]) }

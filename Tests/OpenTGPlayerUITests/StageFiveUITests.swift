@@ -1,17 +1,17 @@
 import XCTest
 
-/// Stage 5: Home's eight shelves each open their grid, and Back comes back to Home.
+/// Stage 5: Home's seven shelves each open their grid, and Back comes back to Home.
 @MainActor
 final class StageFiveUITests: XCTestCase {
     private let app = XCUIApplication()
 
-    /// All eight shelves are on Home; three of them (songs, artists, the last one down) open their grids.
+    /// All seven shelves are on Home; three of them (songs, artists, the last one down) open their grids.
     func testHomeShelvesOpenTheirGrids() {
         continueAfterFailure = false
         app.launchEnvironment["OPENTGPLAYER_UI_SCENARIO"] = "main"
         app.launchArguments = ["-AppleLanguages", "(ru)", "-AppleLocale", "ru_RU"]
         app.launch()
-        for shelf in ["resume", "recent", "recommended", "frequent", "artists", "albums", "playlists", "popular"] {
+        for shelf in ["resume", "recommended", "frequent", "artists", "albums", "playlists", "popular"] {
             let title = app.buttons["shelf-\(shelf)"]
             XCTAssertTrue(title.waitForExistence(timeout: 5), "\(shelf) on Home")
             guard ["resume", "artists", "popular"].contains(shelf) else { continue }

@@ -17,8 +17,8 @@ struct HomeRecommendation: Identifiable {
     }
 }
 
-/// The Home tab (docs/mockups/v3.html, «Главная · порядок и переходы»): a greeting, then eight shelves in this
-/// order — Continue Listening, Recently Added, Recommended for You, You Play Often, Your Artists, Your Albums,
+/// The Home tab (docs/mockups/v3.html, «Главная · порядок и переходы»): a greeting, then seven shelves in this
+/// order — Continue Listening, Recommended for You, You Play Often, Your Artists, Your Albums,
 /// Playlists, Popular Now. Empty ones aren't drawn. Each title › opens all of it in a grid with its own sort.
 struct HomeView: View {
     var openSearch: () -> Void = {}
@@ -59,7 +59,6 @@ struct HomeView: View {
                     }
                     .padding(.horizontal, 16)
                 }
-                shelf(.recent, Array(items.recent().prefix(12)))
                 if !recommended.isEmpty {
                     shelfTitle(.recommended, all: recommended)
                     ScrollView(.horizontal, showsIndicators: false) {
@@ -202,12 +201,11 @@ struct HomeShelfPage: View {
 }
 
 enum HomeShelf: String {
-    case resume, recent, recommended, frequent, artists, albums, playlists, popular
+    case resume, recommended, frequent, artists, albums, playlists, popular
 
     var title: LocalizedStringKey {
         switch self {
         case .resume: return "Continue Listening"
-        case .recent: return "Recently Added"
         case .recommended: return "Recommended for You"
         case .frequent: return "You Play Often"
         case .artists: return "Your Artists"
@@ -220,9 +218,8 @@ enum HomeShelf: String {
     /// The first is the shelf's own order and the page's default; one sort or none: no menu.
     var sorts: [HomeSort] {
         switch self {
-        case .recent: return [.added]
-        case .artists: return [.albumCount, .title]
-        case .albums: return [.artist, .added, .year, .title]
+        case .artists: return [.added, .albumCount, .title]
+        case .albums: return [.added, .artist, .year, .title]
         case .playlists: return [.added, .title]
         case .resume, .recommended, .frequent, .popular: return []
         }
@@ -301,7 +298,6 @@ struct HomeItems {
     func items(_ shelf: HomeShelf) -> [HomeItem] {
         switch shelf {
         case .resume: return resume()
-        case .recent: return recent()
         case .frequent: return frequent()
         case .artists: return artists()
         case .albums: return albums()
@@ -342,9 +338,10 @@ struct HomeItems {
         }
     }
 
-    /// Albums and playlists, newest first: an album is as new as its newest song. Albums your server is still
-    /// adding come first, with their progress — also the ones that have no song in the library yet.
-    func recent() -> [HomeItem] {
+    /// Every album of yours, newest first: an album is as new as its newest song. Albums your server is still
+    /// adding come first, with their progress — also the ones that have no song in the library yet. The ones liked
+    /// in the catalog (no badge: not in TG yet) come last.
+    func albums() -> [HomeItem] {
         let arriving: [HomeItem] = requests.recent
             .filter { request in
                 request.itunesTrack == nil && request.status != .done && !library.albums.contains { $0.itunesId == request.itunesAlbum }
@@ -364,27 +361,26 @@ struct HomeItems {
             if item.state == .waiting || item.state == .failed { item.added = .infinity }
             return item
         }
-        return HomeSort.added.sorted(arriving + albums + library.playlists.map(playlistItem), ascending: false)
+        let liked: [HomeItem] = library.likedCatalog
+            .filter { album in library.ownedAlbum(album) == nil && !arriving.contains { $0.catalog?.id == album.id } }
+            .map { album in
+                HomeItem(id: "liked:\(album.id)", title: album.shortTitle, subtitle: album.artist, cover: .art(album.artwork),
+                         collection: .all, catalog: album, year: album.year, artist: album.artist)
+            }
+        return HomeSort.added.sorted(arriving + albums, ascending: false) + liked
     }
 
+    /// The artist whose song was added last comes first.
     func artists() -> [HomeItem] {
-        library.artists.map(artistItem).sorted { $0.albumCount > $1.albumCount }
+        HomeSort.added.sorted(library.artists.map(artistItem), ascending: false)
     }
 
     private func artistItem(_ artist: Artist) -> HomeItem {
         let albums = library.albums(of: artist.id)
         let cover = photos.url(for: artist.name) ?? albums.first?.coverURL ?? library.songs(in: .artist(artist.id)).first?.artworkURL
         return HomeItem(id: "artist:\(artist.id)", title: artist.name, subtitle: String(localized: "Artist"),
-                        cover: .art(cover), round: true, collection: .artist(artist.id), albumCount: albums.count)
-    }
-
-    /// Every album of yours, by artist and then year, and the ones liked in the catalog (no badge: not in TG yet).
-    func albums() -> [HomeItem] {
-        let liked: [HomeItem] = library.likedCatalog.filter { library.ownedAlbum($0) == nil }.map { album in
-            HomeItem(id: "liked:\(album.id)", title: album.shortTitle, subtitle: album.artist, cover: .art(album.artwork),
-                     collection: .all, catalog: album, year: album.year, artist: album.artist)
-        }
-        return HomeSort.artist.sorted(libraryAlbums(), ascending: true) + liked
+                        cover: .art(cover), round: true, collection: .artist(artist.id),
+                        added: library.lastAdded(artist: artist.id), albumCount: albums.count)
     }
 
     func playlists() -> [HomeItem] {

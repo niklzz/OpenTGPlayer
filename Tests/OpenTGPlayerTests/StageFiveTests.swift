@@ -102,4 +102,17 @@ final class StageFiveTests: XCTestCase {
         XCTAssertFalse(items.resume().contains { $0.id == "playlist:1" })
         XCTAssertEqual(items.resume().first?.id, "album:tm_a1")
     }
+
+    func testArtistsAndAlbumsOnHomeStartWithTheLastAdded() {
+        let library = Fixtures.library()
+        let items = HomeItems(library: library, requests: .shared, photos: .shared)
+        let artists = library.artists.map { artist in library.songs(in: .artist(artist.id)).map(\.addedAt).max() ?? 0 }
+        XCTAssertGreaterThan(Set(artists).count, 1)
+        XCTAssertEqual(items.artists().map(\.added), artists.sorted(by: >))
+        // Albums still arriving are pinned first (.infinity), the liked ones of the catalog come last (0).
+        let albums = items.albums()
+        XCTAssertEqual(albums.map(\.added), albums.map(\.added).sorted(by: >))
+        XCTAssertEqual(Set(albums.map(\.id)).count, albums.count)
+        XCTAssertTrue(library.albums.allSatisfy { album in albums.contains { $0.id == "album:\(album.id)" } })
+    }
 }

@@ -14,7 +14,10 @@ struct PhoneStorageView: View {
     @State private var knob = Double(AutoSaveLimit.current.rawValue)
     @State private var dragging = false
     @State private var question: Question?
-    @State private var asking = false
+    @State private var asking: Spot?
+
+    /// Where a question was asked: its dialog points there.
+    private enum Spot { case limit, auto, kept, everything }
 
     /// What a confirmation says and does; made when it is asked, so its text doesn't change while it closes.
     private struct Question {
@@ -62,6 +65,7 @@ struct PhoneStorageView: View {
                     stops
                 }
                 .padding(.vertical, 4)
+                .modifier(dialog(.limit))
             } header: {
                 Text("Auto-Save")
             } footer: {
@@ -71,10 +75,13 @@ struct PhoneStorageView: View {
             Section {
                 Button("Clear Saved Automatically", role: .destructive) { askClear(auto: true, kept: false) }
                     .disabled(use.auto == 0)
+                    .modifier(dialog(.auto))
                 Button("Remove Downloaded", role: .destructive) { askClear(auto: false, kept: true) }
                     .disabled(use.kept == 0)
+                    .modifier(dialog(.kept))
                 Button("Clear Everything", role: .destructive) { askClear(auto: true, kept: true) }
                     .disabled(total == 0)
+                    .modifier(dialog(.everything))
             } header: {
                 Text("Clearing")
             } footer: {
@@ -90,11 +97,23 @@ struct PhoneStorageView: View {
         // VoiceOver moves the knob without dragging it.
         .onChange(of: knob) { knob in if !dragging { settle(Self.stop(knob)) } }
         // Cancelled: the knob goes back to the limit that stands.
-        .onChange(of: asking) { asking in if !asking { knob = Double(AutoSaveLimit.current.rawValue) } }
-        .confirmationDialog(question?.title ?? "", isPresented: $asking, titleVisibility: .visible, presenting: question) { question in
-            Button(question.action, role: .destructive, action: question.run)
-        } message: { question in
-            Text(question.detail)
+        .onChange(of: asking) { asking in if asking == nil { knob = Double(AutoSaveLimit.current.rawValue) } }
+    }
+
+    private func dialog(_ spot: Spot) -> QuestionDialog {
+        QuestionDialog(question: question, asking: Binding(get: { asking == spot }, set: { if !$0, asking == spot { asking = nil } }))
+    }
+
+    private struct QuestionDialog: ViewModifier {
+        let question: Question?
+        @Binding var asking: Bool
+
+        func body(content: Content) -> some View {
+            content.confirmationDialog(question?.title ?? "", isPresented: $asking, titleVisibility: .visible, presenting: question) { question in
+                Button(question.action, role: .destructive, action: question.run)
+            } message: { question in
+                Text(question.detail)
+            }
         }
     }
 
@@ -186,11 +205,11 @@ struct PhoneStorageView: View {
 
     /// The knob was let go at `stop`: asks first when songs would go.
     private func settle(_ stop: AutoSaveLimit) {
-        guard stop != .current, !asking else { return }
+        guard stop != .current, asking == nil else { return }
         let excess = library.autoSavedExcess(limit: stop)
         guard !excess.isEmpty else { return set(stop) }
         let going = "\(Format.songCount(excess.count)), \(Format.bytes(excess.reduce(0) { $0 + $1.size }))"
-        ask(stop == .off
+        ask(.limit, stop == .off
             ? Question(title: String(localized: "Turn auto-save off?"),
                        detail: String(localized: "To be removed: \(going). Downloads stay."),
                        action: String(localized: "Turn Off and Remove")) { set(stop) }
@@ -217,24 +236,24 @@ struct PhoneStorageView: View {
         }
         if auto && kept {
             let songs = Format.songCount(use.auto + use.kept), size = Format.bytes(total)
-            ask(Question(title: String(localized: "Clear everything?"),
-                         detail: String(localized: "\(songs) and temporary files, \(size). Nothing will play without a connection until it's downloaded again."),
-                         action: String(localized: "Clear Everything"), run: clear))
+            ask(.everything, Question(title: String(localized: "Clear everything?"),
+                                      detail: String(localized: "\(songs) and temporary files, \(size). Nothing will play without a connection until it's downloaded again."),
+                                      action: String(localized: "Clear Everything"), run: clear))
         } else if auto {
             let going = "\(Format.songCount(use.auto)), \(Format.bytes(use.autoBytes))"
-            ask(Question(title: String(localized: "Clear what was saved automatically?"),
-                         detail: String(localized: "To be removed: \(going). Downloads stay."),
-                         action: String(localized: "Clear Saved Automatically"), run: clear))
+            ask(.auto, Question(title: String(localized: "Clear what was saved automatically?"),
+                                detail: String(localized: "To be removed: \(going). Downloads stay."),
+                                action: String(localized: "Clear Saved Automatically"), run: clear))
         } else {
             let going = "\(Format.songCount(use.kept)), \(Format.bytes(use.keptBytes))"
-            ask(Question(title: String(localized: "Remove downloaded songs?"),
-                         detail: String(localized: "To be removed: \(going). What was saved automatically stays."),
-                         action: String(localized: "Remove Downloaded"), run: clear))
+            ask(.kept, Question(title: String(localized: "Remove downloaded songs?"),
+                                detail: String(localized: "To be removed: \(going). What was saved automatically stays."),
+                                action: String(localized: "Remove Downloaded"), run: clear))
         }
     }
 
-    private func ask(_ question: Question) {
+    private func ask(_ spot: Spot, _ question: Question) {
         self.question = question
-        asking = true
+        asking = spot
     }
 }

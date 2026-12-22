@@ -499,7 +499,7 @@ final class PlayerController: ObservableObject {
         if let position = state.entries.firstIndex(where: { $0.id == id }) { play(at: position) }
     }
 
-    private func trackEnded() {
+    func trackEnded() {   // UI scenarios call it too
         Log.info("player", "ended \(current?.id ?? "-")")
         if current?.isSample == true, returnPoint != nil {
             returnFromSample()

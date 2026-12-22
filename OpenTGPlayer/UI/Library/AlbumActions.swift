@@ -17,7 +17,7 @@ struct AlbumActionsBar: View {
     var collection: SongCollection? = nil
     /// The loaded catalog tracklist, when the album page has it: the counts then come from catalog track ids.
     var tracks: [Catalog.Track]? = nil
-    var onPlay: (() -> Void)? = nil          // the catalog page plays a preview when nothing is yours
+    var onPlay: (() -> Void)? = nil          // the catalog page plays the samples when nothing is yours
     var onRemoved: (() -> Void)? = nil       // after hide / delete from Telegram: the page closes
     var showDownload = true                  // Downloaded is all on the phone already
     var onRename: (() -> Void)? = nil        // a playlist's own items in ⋯

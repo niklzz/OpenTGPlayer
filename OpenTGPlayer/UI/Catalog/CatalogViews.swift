@@ -408,6 +408,20 @@ struct CatalogAlbumView: View {
         }
     }
 
+    private func playAlbum(from isFirst: (Song) -> Bool) {
+        let queue = albumQueue
+        player.play(queue, startAt: queue.firstIndex(where: isFirst) ?? 0, from: album.title)
+    }
+
+    /// The Sample button: the album's samples one after another; again while one of them is on pauses or resumes.
+    private func playSamples() {
+        if let id = player.current?.sample?.id, player.source == album.title, tracks.contains(where: { $0.id == id }) {
+            player.togglePlay()
+        } else {
+            playAlbum(from: \.isSample)
+        }
+    }
+
     /// Library songs for the loaded catalog tracks, in the album's order, one per recording.
     private var ownedSongs: [Song] {
         var seen = Set<String>()
@@ -423,7 +437,6 @@ struct CatalogAlbumView: View {
         let full = self.full
         let card = self.card
         let owned = ownedSongs
-        let preview = tracks.first { $0.preview != nil }
         let hot = card?.hot ?? []
         ScrollView {
             VStack(spacing: 0) {
@@ -439,7 +452,7 @@ struct CatalogAlbumView: View {
                 AlbumActionsBar(album: card, catalog: full, songs: offline ? owned.filter(\.isDownloaded) : owned,
                                 allSongs: card.map { library.songs(in: .album($0.id)) } ?? [],
                                 tracks: tracks.isEmpty ? nil : tracks,
-                                onPlay: preview.map { track in { player.playSample(track) } },
+                                onPlay: tracks.contains { $0.preview != nil } ? playSamples : nil,
                                 onRemoved: { dismiss() })
                     .padding(.top, 16)
                 if offline {
@@ -462,14 +475,8 @@ struct CatalogAlbumView: View {
                     ForEach(tracks) { track in
                         CatalogTrackRow(track: track, number: track.sequence, showArtwork: false,
                                         popular: track.sequence.map(hot.contains) ?? false,
-                                        onPlay: { song in
-                                            let queue = albumQueue
-                                            player.play(queue, startAt: queue.firstIndex { $0.id == song.id } ?? 0, from: album.title)
-                                        },
-                                        onPlaySample: { sample in
-                                            let queue = albumQueue
-                                            player.play(queue, startAt: queue.firstIndex { $0.sample?.id == sample.id } ?? 0, from: album.title)
-                                        },
+                                        onPlay: { song in playAlbum { $0.id == song.id } },
+                                        onPlaySample: { sample in playAlbum { $0.sample?.id == sample.id } },
                                         onAddToPlaylist: { playlistTarget = $0 })
                             .padding(.horizontal, 20)
                             .padding(.vertical, 6)

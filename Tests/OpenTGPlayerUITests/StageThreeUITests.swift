@@ -43,6 +43,28 @@ final class StageThreeUITests: XCTestCase {
         XCTAssertFalse(app.buttons["returnFromSample"].exists)
     }
 
+    /// 2026-12-22: Sample on an album not in the library played one sample and stopped.
+    func testAlbumSamplesPlayOneAfterAnother() {
+        continueAfterFailure = false
+        app.launchEnvironment["OPENTGPLAYER_UI_SCENARIO"] = "samples"
+        app.launchArguments = ["-AppleLanguages", "(ru)", "-AppleLocale", "ru_RU"]
+        app.launch()
+        let play = app.buttons["Сэмпл"]
+        XCTAssertTrue(play.waitForExistence(timeout: 5))
+        play.tap()
+        waitForState("Sample 1|1/3|play")
+        app.buttons["endSong"].tap()
+        waitForState("Sample 2|2/3|play")
+        play.tap()   // the same button pauses and goes on, it doesn't start the album over
+        waitForState("Sample 2|2/3|pause")
+        play.tap()
+        waitForState("Sample 2|2/3|play")
+        app.buttons["endSong"].tap()
+        waitForState("Sample 3|3/3|play")
+        app.buttons["endSong"].tap()
+        waitForState("Sample 1|1/3|pause")   // the album is over
+    }
+
     func testQueueRemoveUndoMoveAndClear() {
         launchPlayer()
         app.buttons["upNext"].tap()

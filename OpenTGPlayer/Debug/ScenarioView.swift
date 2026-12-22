@@ -119,6 +119,22 @@ struct ScenarioView: View {
                     Text(library.album("tm_a1") == nil ? "hidden" : "present")
                         .accessibilityIdentifier("albumState")
                 }
+            case "samples":   // an album you have nothing of: only samples to play
+                let catalog = Catalog.Album(id: 7_000, title: "Hybrid Theory", artist: "Linkin Park", artistId: 1,
+                                            year: 2000, count: 3, artwork: nil, link: nil)
+                let tracks = (1...3).map { n in
+                    Catalog.Track(id: 7_100 + Int64(n), albumId: 7_000, title: "Sample \(n)", artist: "Linkin Park", album: "Hybrid Theory",
+                                  number: n, disc: 1, duration: 200, preview: URL(string: "https://example.invalid/\(n).m4a"),
+                                  artwork: nil, link: nil, year: 2000, sequence: n)
+                }
+                CatalogAlbumView(album: catalog, loadAlbum: { _ in (album: catalog, tracks: tracks, fromCache: false) })
+                    .safeAreaInset(edge: .bottom) {
+                        HStack {
+                            Button("End song") { player.trackEnded() }.accessibilityIdentifier("endSong")
+                            Text("\(player.current?.title ?? "-")|\(player.index + 1)/\(player.queue.count)|\(player.isPlaying ? "play" : "pause")")
+                                .accessibilityIdentifier("playerState")
+                        }
+                    }
             case "order":
                 VStack {
                     DeezerTrackRow(track: .init(id: 1, title: "Test song", artist: "Band", album: "Test album",

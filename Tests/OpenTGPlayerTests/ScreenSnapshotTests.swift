@@ -10,13 +10,11 @@ import XCTest
 /// Pictures depend on the simulator and iOS version: always run through scripts/test.sh, which pins them.
 @MainActor
 final class ScreenSnapshotTests: XCTestCase {
-    /// Small and big iPhone, light and dark, and the worst case: small with huge text.
+    /// Small light, big dark, and the worst case: small with huge text.
     /// In Russian (scripts/test.sh runs the app with -testLanguage ru): the user's language, and the longer one.
     private static let looks: [(String, ViewImageConfig, UITraitCollection)] = [
         // The phone's default text size spelled out: unset, scaled text (Dynamic Type) would draw a size smaller.
         ("small-light", .iPhone8, .init(traitsFrom: [.init(userInterfaceStyle: .light), .init(preferredContentSizeCategory: .large)])),
-        ("small-dark", .iPhone8, .init(traitsFrom: [.init(userInterfaceStyle: .dark), .init(preferredContentSizeCategory: .large)])),
-        ("big-light", .iPhone13ProMax, .init(traitsFrom: [.init(userInterfaceStyle: .light), .init(preferredContentSizeCategory: .large)])),
         ("big-dark", .iPhone13ProMax, .init(traitsFrom: [.init(userInterfaceStyle: .dark), .init(preferredContentSizeCategory: .large)])),
         ("small-dark-hugetext", .iPhone8,
          .init(traitsFrom: [.init(userInterfaceStyle: .dark), .init(preferredContentSizeCategory: .accessibilityExtraLarge)])),

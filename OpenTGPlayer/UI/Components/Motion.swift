@@ -60,12 +60,13 @@ private struct ZoomSource: ViewModifier {
 
 private struct ZoomPage: ViewModifier {
     let namespace: Namespace.ID?
+    let hasBar: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
         if #available(iOS 18.0, *), let namespace, !reduceMotion {
             content
-                .modifier(BarRoom())
+                .modifier(BarRoom(on: hasBar))
                 .environment(\.zoomedPage, true)
                 .navigationTransition(.zoom(sourceID: "zoom", in: namespace))
         } else {
@@ -78,10 +79,12 @@ private struct ZoomPage: ViewModifier {
 /// settled: the page jumped down. Until the bar is there, the page keeps that room itself.
 @available(iOS 18.0, *)
 private struct BarRoom: ViewModifier {
+    let on: Bool
+
     func body(content: Content) -> some View {
         GeometryReader { geometry in
             content.safeAreaInset(edge: .top, spacing: 0) {
-                Color.clear.frame(height: max(0, TabStacks.barBottom - geometry.safeAreaInsets.top))
+                Color.clear.frame(height: !on ? 0 : max(0, TabStacks.barBottom - geometry.safeAreaInsets.top))
             }
         }
     }
@@ -89,7 +92,8 @@ private struct BarRoom: ViewModifier {
 
 extension View {
     func zoomSource(corner: CGFloat) -> some View { modifier(ZoomSource(corner: corner)) }
-    func zoomPage(from namespace: Namespace.ID?) -> some View { modifier(ZoomPage(namespace: namespace)) }
+    /// `hasBar`: a page of a tab, under a navigation bar; the player has none.
+    func zoomPage(from namespace: Namespace.ID?, hasBar: Bool = true) -> some View { modifier(ZoomPage(namespace: namespace, hasBar: hasBar)) }
 }
 
 /// iOS closes a zoomed page by a swipe right as well as down. In the player sideways belongs to the cover, the

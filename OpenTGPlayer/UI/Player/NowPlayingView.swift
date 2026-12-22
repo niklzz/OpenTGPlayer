@@ -68,7 +68,7 @@ struct NowPlayingView: View {
                 coverSlot(.big, song)
                     .padding(.horizontal, 6)
                     .layoutPriority(-1)   // big text: the cover gives way first, the names and controls keep their size
-                Spacer(minLength: 0)
+                Spacer(minLength: 16)   // on a small phone the cover gives way, not this
                 titleBlock(song, liked: liked)
                     .padding(.bottom, 18)
                     .transition(rises(6, in: 0.22, after: 0.12))
@@ -251,6 +251,7 @@ struct NowPlayingView: View {
                 Text(song.title)
                     .appFont(22, .semibold)
                     .lineLimit(1)
+                    .accessibilityIdentifier("playerTitle")
                 if song.isSample { SampleTag() }
             }
             .dissolves(on: player.state.current?.id)

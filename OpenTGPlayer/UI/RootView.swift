@@ -95,7 +95,7 @@ struct MainView: View {
         }
         .ignoresSafeArea(.keyboard, edges: .bottom)
         .fullScreenCover(isPresented: $showPlayer) {
-            NowPlayingView().zoomPage(from: playerZoom)
+            NowPlayingView().zoomPage(from: playerZoom, hasBar: false)
         }
         .sheet(item: $links.target) { SongLinkView(link: $0) }
         .alert("Download failed", isPresented: Binding(

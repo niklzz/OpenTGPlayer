@@ -63,7 +63,7 @@ final class MotionUITests: XCTestCase {
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.3))
             .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.3)))
         wait("label CONTAINS 'A Song With'", app.buttons["upNext"], "back by a swipe")
-        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == 'Группа крови' AND identifier == ''")).allElementsBoundByIndex
+        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == 'Группа крови' AND identifier == 'playerTitle'")).allElementsBoundByIndex
             .filter { $0.isHittable && $0.frame.height > 24 }.count, 1, "one title left on the page")
         button("Пауза").tap()
         button("Слушать").tap()
@@ -77,6 +77,19 @@ final class MotionUITests: XCTestCase {
             XCTAssertEqual(button("Текст").value as? String, shown)
         }
         XCTAssertTrue(app.buttons["upNext"].isHittable)
+    }
+
+    /// 2026-12-22: opened from the mini player it kept room for a navigation bar it doesn't have, and the names stuck
+    /// to the cover. A snapshot doesn't see it: nothing opens there.
+    func testPlayerOpenedFromTheMiniPlayerUsesTheWholeScreen() {
+        launch()
+        let status = app.windows.firstMatch.frame.minY + 62   // iPhone 17: the status bar's height
+        openPlayer()
+        let cover = app.descendants(matching: .any).matching(identifier: "playerCover").firstMatch
+        let title = app.staticTexts["playerTitle"].firstMatch
+        XCTAssertLessThan(app.buttons["Свернуть"].frame.minY, status + 30, "the top row is right under the status bar")
+        XCTAssertGreaterThanOrEqual(title.frame.minY - cover.frame.maxY, 15.5, "air between the cover and the title")
+        XCTAssertGreaterThan(cover.frame.width, app.frame.width * 0.75, "and the cover is still big")   // 70 % with the room wasted
     }
 
     private var viewer: XCUIElement { app.buttons["coverViewer"] }

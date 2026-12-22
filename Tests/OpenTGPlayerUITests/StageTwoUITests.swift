@@ -53,6 +53,17 @@ final class StageTwoUITests: XCTestCase {
         XCTAssertTrue(visible("TG 4/13"))
     }
 
+    func testArtistNameOpensTheArtistAndBackReturnsToTheAlbum() {
+        launchAlbum()
+        let artist = app.buttons["albumArtist"]
+        XCTAssertTrue(artist.waitForExistence(timeout: 5))
+        artist.tap()
+        XCTAssertTrue(visible("Ваши треки"))   // only the page of an artist in the library has it
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(visible("TG 4/13"))
+        XCTAssertTrue(artist.isHittable)
+    }
+
     func testFailedDeleteKeepsCardAndDownloads() {
         launchAlbum()
         openMenu()

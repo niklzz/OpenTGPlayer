@@ -450,7 +450,13 @@ struct CatalogAlbumView: View {
                     .padding(.top, 10)
                 Text(full.title).appFont(22, .bold).foregroundColor(.fg)
                     .multilineTextAlignment(.center).padding(.top, 18)
-                Text(full.artist).appFont(20).foregroundColor(.accent).padding(.top, 2)
+                NavigationLink { artistPage(card) } label: {
+                    Text(full.artist).appFont(20).foregroundColor(.accent).multilineTextAlignment(.center)
+                        .contentShape(Rectangle().inset(by: -10))   // an easier target, the same look
+                }
+                .buttonStyle(.plain)
+                .padding(.top, 2)
+                .accessibilityIdentifier("albumArtist")
                 Text([kindLabel(full.kind), full.year.map(String.init),
                       tracks.isEmpty ? nil : Format.songCount(tracks.count)].compactMap { $0 }.joined(separator: " · "))
                     .appFont(13).foregroundColor(.fg2).padding(.top, 4)
@@ -498,6 +504,17 @@ struct CatalogAlbumView: View {
         .dockSpace()
         .sheet(item: $playlistTarget) { AddToPlaylistSheet(songs: [$0]) }
         .task(id: "\(album.id)#\(loadAttempt)") { await load() }
+    }
+
+    /// The artist in your storage (the card's topic, else one with this name), else the catalog's page.
+    @ViewBuilder
+    private func artistPage(_ card: Album?) -> some View {
+        let name = full.artist, key = CatalogMatch.key(name)
+        if let mine = card.flatMap({ library.artist($0.topicId) }) ?? library.artists.first(where: { CatalogMatch.key($0.name) == key }) {
+            ArtistView(topicId: mine.id)
+        } else {
+            CatalogArtistView(name: name)
+        }
     }
 
     private func load() async {

@@ -243,6 +243,45 @@ final class SyncTests: XCTestCase {
         XCTAssertEqual(rows("SELECT message_id FROM songs ORDER BY message_id"), ["1001", "1003"])
     }
 
+    // MARK: The player during a sync
+
+    /// 2026-12-08: a sync that brought new songs put other songs into the queue: the title in the player changed by
+    /// itself. The player takes fresh data inside the willSet of `songs`, when the library still has the old ones.
+    func testSyncWithNewSongsKeepsTheQueue() async {
+        let library = await storeWithQueue()
+        let player = PlayerController.shared
+        let queue = player.queue.map { [$0.id, $0.title] }, entries = player.entries.map(\.id)
+        var mixedUp: [String] = [], updates = 0
+        let watching = library.$songs.dropFirst().sink { songs in   // as RootView does
+            updates += 1
+            for (id, title) in queue.map({ ($0[0], $0[1]) }) where library.song(id)?.title != title { mixedUp.append(title) }
+            player.refresh(from: songs)
+        }
+        defer { watching.cancel() }
+        for n in 1...5 { forum.addSong(Int64(4_000 + n), topic: 2) }   // newest first: every position shifts by five
+        _ = await library.syncAndWait()
+        for _ in 0..<200 where library.songs.count < 8 { try? await Task.sleep(nanoseconds: 20_000_000) }
+        XCTAssertEqual(library.songs.count, 8)
+        XCTAssertGreaterThan(updates, 0)
+        XCTAssertEqual(mixedUp, [], "a song looked up by its id is that song at every moment")
+        XCTAssertEqual(player.queue.map { [$0.id, $0.title] }, queue)
+        XCTAssertEqual(player.entries.map(\.id), entries)
+        XCTAssertEqual(player.current?.id, Fixtures.id(1_001))
+    }
+
+    /// … and what did change in the storage reaches the player.
+    func testRenamedSongIsRenamedInTheQueue() async {
+        let library = await storeWithQueue()
+        let player = PlayerController.shared
+        let watching = library.$songs.dropFirst().sink { player.refresh(from: $0) }
+        defer { watching.cancel() }
+        db.run("UPDATE songs SET title = 'Renamed' WHERE id = ?", [Fixtures.id(1_002)])
+        forum.addSong(4_001, topic: 2)
+        _ = await library.syncAndWait()
+        for _ in 0..<200 where library.songs.count < 4 { try? await Task.sleep(nanoseconds: 20_000_000) }
+        XCTAssertEqual(player.queue.map(\.title), ["Song 1001", "Renamed", "Song 3000"])
+    }
+
     // MARK: Deleting an artist
 
     private var deletions: Int { forum.requests.filter { $0.tdType == "deleteForumTopic" }.count }

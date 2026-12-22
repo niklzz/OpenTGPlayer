@@ -161,6 +161,35 @@ final class StageTwoTests: XCTestCase {
         XCTAssertTrue(library.song(Fixtures.id(104))?.isDownloaded == true)
     }
 
+    /// "Back In Black" in Popular played a concert: the same name and length, another recording.
+    func testConcertNeverStandsInForTheStudioSong() {
+        for concert in ["River Plate 1996", "Highway To Melbourne 1988", "Live in Rio", "Концерт во МХАТе", "Song (Live - Remastered)"] {
+            XCTAssertTrue(CatalogMatch.isConcert(concert), concert)
+        }
+        for studio in ["", "1984", "Oliver", "Best of 2015", "The Very Best Of The Rolling Stones 1964-1971", "Abbey Road (Remastered 2009)"] {
+            XCTAssertFalse(CatalogMatch.isConcert(studio), studio)
+        }
+
+        let path = Fixtures.database(empty: true)
+        let db = SQLiteDB(path: path)
+        db.run("INSERT INTO chats(chat_id, title) VALUES(?, 'Music')", [Fixtures.chat])
+        db.run("INSERT INTO artists(chat_id, topic_id, name) VALUES(?, 1, 'Linkin Park')", [Fixtures.chat])
+        for (message, uid, title, album) in [(1, "aaaaaaa", "Numb", "River Plate 1996"), (2, "bbbbbbb", "Faint", "Greatest Hits"),
+                                             (3, "ccccccc", "Faint", "Meteora"), (4, "ddddddd", "Runaway", "")] {
+            insertSong(db, message: Int64(message), trackNo: 0, trackUid: uid, downloaded: false, albumKey: nil, title: title)
+            if !album.isEmpty { db.run("INSERT INTO track_albums(uid, album) VALUES(?, ?)", [uid, album]) }
+        }
+        let library = LibraryStore(path: path, readAllNow: true)
+        func found(_ title: String, _ album: String) -> Int64? {
+            library.librarySong(title: title, artist: "Linkin Park", album: album, duration: 181)?.messageId
+        }
+        XCTAssertNil(found("Numb", "Meteora"), "only a concert of it: the sample and the order button")
+        XCTAssertEqual(found("Numb", "River Plate 1996"), 1, "the concert itself was asked for")
+        XCTAssertEqual(found("Faint", "Meteora"), 3, "the same album first")
+        XCTAssertNotNil(found("Faint", "Another Album"), "a collection has the studio song too")
+        XCTAssertEqual(found("Runaway", "Hybrid Theory"), 4, "an unknown album isn't held against it")
+    }
+
     /// iTunes states 11 tracks for an album of 10 songs: all ten in Telegram is the whole album.
     func testAlbumIsWholeByItsSongListNotByTheStatedCount() {
         let library = Fixtures.library(), card = library.album("tm_a1")!, id: Int64 = 9_000_002

@@ -22,6 +22,7 @@ struct Song: Identifiable, Hashable {
     var albumKey: String? = nil
     var trackNo: Int = 0
     var trackUid: String? = nil   // our id of the recording (#tr_), from the caption
+    var recordedOn: String? = nil // the album this recording is from (links.json "a"): known for playlist songs too, not shown
     var sample: Catalog.Track? = nil   // a catalog song's 30-second preview (Song(sample:)), not a Telegram message
 
     var isSample: Bool { sample != nil }

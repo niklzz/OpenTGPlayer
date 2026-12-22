@@ -67,18 +67,23 @@ enum ForumFormat {
         return tracks.flatMap { track -> [(String, String, String)] in
             guard let uid = track["id"] as? String else { return [] }
             return track.compactMap { key, value in
-                key == "id" || key == "m" || key == "c" ? nil : (value as? [Any])?.map { (key, "\($0)", uid) }
+                ["id", "m", "c", "a"].contains(key) ? nil : (value as? [Any])?.map { (key, "\($0)", uid) }
             }.flatMap { $0 }
         }
     }
 
     /// links.json's big covers (helper/app/items.py snapshot, "c"): our id → the cover's URL, for a track with no
     /// album card, whose own Telegram thumbnail is 320 px at most.
-    static func covers(_ json: Data) -> [String: String] {
+    static func covers(_ json: Data) -> [String: String] { trackField("c", json) }
+
+    /// The album each recording is from ("a"): Telegram keeps none, and a concert is told from the studio song by it.
+    static func recordedOn(_ json: Data) -> [String: String] { trackField("a", json) }
+
+    private static func trackField(_ field: String, _ json: Data) -> [String: String] {
         guard let root = try? JSONSerialization.jsonObject(with: json) as? [String: Any],
               let tracks = root["tracks"] as? [[String: Any]] else { return [:] }
         var out: [String: String] = [:]
-        for track in tracks { if let uid = track["id"] as? String, let url = track["c"] as? String { out[uid] = url } }
+        for track in tracks { if let uid = track["id"] as? String, let value = track[field] as? String { out[uid] = value } }
         return out
     }
 

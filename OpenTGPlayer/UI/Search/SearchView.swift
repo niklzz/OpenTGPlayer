@@ -350,7 +350,7 @@ struct SearchView: View {
         }
         if catalog && showSongs {
             ForEach(scope == .all ? Array(found.tracks.prefix(8)) : found.tracks) { track in
-                if let mine = library.librarySong(title: track.title, artist: track.artist, duration: track.duration) {
+                if let mine = library.librarySong(title: track.title, artist: track.artist, album: track.album, duration: track.duration) {
                     if !songIds.contains(mine.id) {
                         Button { player.play([mine], from: String(localized: "Search")) } label: {
                             ResultRow(title: mine.title, detail: String(localized: "Song · \(mine.displayArtist)"), cover: mine.artworkURL,

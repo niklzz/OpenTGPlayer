@@ -114,6 +114,7 @@ final class LibraryStore: ObservableObject {
         // Our tracks' ids on the services, from the helper's links.json: ("itunes", "528437514") -> "k3f9x2a".
         db.exec("CREATE TABLE IF NOT EXISTS track_links(service TEXT, sid TEXT, uid TEXT, PRIMARY KEY(service, sid))")
         db.exec("CREATE TABLE IF NOT EXISTS track_covers(uid TEXT PRIMARY KEY, url TEXT)")   // links.json "c"
+        db.exec("CREATE TABLE IF NOT EXISTS track_albums(uid TEXT PRIMARY KEY, album TEXT)")   // links.json "a"
         // Full listens on this device (no samples, no quick skips): ids and times only, apart for each storage.
         db.exec("""
         CREATE TABLE IF NOT EXISTS listens(chat_id INTEGER, song_id TEXT, collection TEXT, at REAL);
@@ -368,9 +369,16 @@ final class LibraryStore: ObservableObject {
     /// Library songs whose title has this CatalogMatch key, newest first.
     func songs(titleKey key: String) -> [Song] { pick(index.search?.titleKeys[key]) }
 
-    /// The library song a catalog track is by name, artist and length (CatalogMatch.same).
-    func librarySong(title: String, artist: String, duration: Int) -> Song? {
-        songs(titleKey: CatalogMatch.key(title)).first { CatalogMatch.same($0, title: title, artist: artist, duration: duration) }
+    /// The library song a catalog track is by name, artist and length (CatalogMatch.same): the one from the same album,
+    /// else from any other (a collection), but never a concert in place of the studio song.
+    func librarySong(title: String, artist: String, album: String, duration: Int) -> Song? {
+        let found = songs(titleKey: CatalogMatch.key(title))
+            .filter { CatalogMatch.same($0, title: title, artist: artist, duration: duration) }
+        func source(_ song: Song) -> String { song.album.isEmpty ? song.recordedOn ?? "" : song.album }
+        let key = CatalogMatch.key(album)
+        if !key.isEmpty, let same = found.first(where: { CatalogMatch.key(source($0)) == key }) { return same }
+        let concert = CatalogMatch.isConcert(title) || CatalogMatch.isConcert(album)
+        return found.first { concert || !CatalogMatch.isConcert(source($0)) }
     }
 
     /// Track number first, then the order they were posted in.
@@ -485,7 +493,7 @@ final class LibraryStore: ObservableObject {
 
     /// The library song a catalog song is (ownedSong); a Deezer one, with no iTunes ids, by its names.
     func song(of track: Catalog.Track) -> Song? {
-        track.id < 0 ? librarySong(title: track.title, artist: track.artist, duration: track.duration) : ownedSong(track)
+        track.id < 0 ? librarySong(title: track.title, artist: track.artist, album: track.album, duration: track.duration) : ownedSong(track)
     }
 
     func isLiked(_ track: Catalog.Track) -> Bool { song(of: track)?.liked ?? likedCatalogTracks.contains(track.id) }
@@ -987,6 +995,10 @@ final class LibraryStore: ObservableObject {
             for (uid, url) in ForumFormat.covers(data) {
                 db.run("INSERT OR REPLACE INTO track_covers(uid, url) VALUES(?, ?)", [uid, url])
             }
+            db.run("DELETE FROM track_albums")
+            for (uid, album) in ForumFormat.recordedOn(data) {
+                db.run("INSERT OR REPLACE INTO track_albums(uid, album) VALUES(?, ?)", [uid, album])
+            }
         }
         var ids: [Int64] = []
         db.query("SELECT message_id FROM songs WHERE chat_id = ?", [chat.id]) { row in ids.append(row.int64(0)) }
@@ -1478,9 +1490,10 @@ struct LibraryIndex {
         db.query("""
         SELECT s.id, s.chat_id, s.message_id, s.title, s.artist, COALESCE(a.title, s.album), s.duration, s.file_name, s.mime,
                s.size, s.date, s.added_at, s.artwork_url, s.artwork_checked, s.liked, s.liked_at, s.local_file,
-               s.topic_id, s.album_key, s.track_no, a.cover_file, s.track_uid, s.thumb_remote, tc.url
+               s.topic_id, s.album_key, s.track_no, a.cover_file, s.track_uid, s.thumb_remote, tc.url, ta.album
         FROM songs s LEFT JOIN albums a ON a.chat_id = s.chat_id AND a.key = s.album_key
         LEFT JOIN track_covers tc ON tc.uid = s.track_uid
+        LEFT JOIN track_albums ta ON ta.uid = s.track_uid
         ORDER BY s.added_at DESC, s.message_id DESC
         """) { row in
             let topic = row.int64(17), albumKey = row.string(18)
@@ -1495,7 +1508,8 @@ struct LibraryIndex {
                 // else Telegram's thumbnail of the audio (320 px). Never a lookup by the song's name: another edition.
                 artworkURL: cover ?? row.string(23) ?? row.string(22).map { ImageCache.telegramThumb + $0 },
                 liked: row.bool(14), likedAt: row.double(15), localFile: row.string(16),
-                topicId: topic, albumKey: albumKey, trackNo: row.int(19), trackUid: row.string(21)))
+                topicId: topic, albumKey: albumKey, trackNo: row.int(19), trackUid: row.string(21),
+                recordedOn: row.string(24)))
         }
 
         var index = LibraryIndex()

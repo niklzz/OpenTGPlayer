@@ -280,6 +280,15 @@ enum CatalogMatch {
             .unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }.map(String.init).joined()
     }
 
+    /// A concert by its album's name: "Live in Rio", "Концерт во МХАТе", or a place and a year, "River Plate 1996"
+    /// (not "1984", "1964-1971" or "Best of 2015"). ponytail: by words only; a concert named otherwise passes for a
+    /// studio album, and comparing the sound (as with the iTunes samples) would tell.
+    static func isConcert(_ name: String) -> Bool {
+        func has(_ pattern: String) -> Bool { name.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil }
+        if has(#"\b(live|unplugged|концерт\w*)\b"#) { return true }
+        return has(#"\p{L}.*[\s,(](19[5-9]\d|20\d\d)\)?\s*$"#) && !has(#"\d{4}\s*[-–—]\s*\d{4}|remaster|\bbest\b|\bhits\b|лучш"#)
+    }
+
     static func same(_ song: Song, title: String, artist: String, duration: Int) -> Bool {
         guard key(song.title) == key(title) else { return false }
         let a = key(song.artist), b = key(artist)

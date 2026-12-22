@@ -460,7 +460,7 @@ struct PopularTracks: View {
                     .padding(.top, 22)
                     .padding(.bottom, 4)
                 ForEach(tracks) { track in
-                    if let mine = library.librarySong(title: track.title, artist: track.artist, duration: track.duration) {
+                    if let mine = library.librarySong(title: track.title, artist: track.artist, album: track.album, duration: track.duration) {
                         Button { player.play([mine]) } label: {
                             ResultRow(title: mine.title, detail: track.album, cover: mine.artworkURL ?? track.cover,
                                       current: player.current?.id == mine.id) { SongStateIcon(song: mine).padding(.trailing, 13) }

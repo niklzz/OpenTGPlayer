@@ -105,6 +105,41 @@ final class SyncTests: XCTestCase {
     /// One sync of a store opened anew, as after a launch.
     private func sync() async -> LibraryStore.SyncOutcome { await LibraryStore(path: path, readAllNow: true).syncAndWait() }
 
+    /// An ordered album comes track by track: each is in its album at once, without reading the forum. A sync after it
+    /// still finds everything that was missed below it (it stops at songs it knows, and must not stop at this one).
+    func testSongIsInItsAlbumOnArrivalAndHidesNothingFromTheNextSync() async throws {
+        forum.topics = [.init(id: 50, name: "Artist", lastDate: 0)]
+        forum.add(100, topic: 50, text: "Album · 2020\n#tmalbum #tm_abc123\ntm: v=1; type=album; it=777")
+        forum.addSong(101, topic: 50, caption: "#tm_abc123", replyTo: 100)
+        _ = await sync()
+        let library = LibraryStore(path: path, readAllNow: true)
+        for id in Int64(200)..<350 { forum.addSong(id, topic: 50, caption: "#tm_abc123", replyTo: 100) }   // missed: two pages
+        forum.addSong(400, topic: 50, title: "Fresh", caption: "#tm_abc123 #tr_abcdefg", replyTo: 100)
+        forum.requests = []
+        library.songArrived(try XCTUnwrap(TGApi.parseAudio(forum.messages[400]!, chatId: Fixtures.chat)))
+        for _ in 0..<40 where library.songs.count < 2 { try await Task.sleep(nanoseconds: 50_000_000) }
+        XCTAssertEqual(library.songs(in: .album("tm_abc123")).map(\.title), ["Song 101", "Fresh"])
+        XCTAssertTrue(forum.requests.isEmpty)
+        _ = await sync()
+        XCTAssertEqual(rows("SELECT count(*) || '/' || sum(live) FROM songs"), ["152/0"])
+    }
+
+    /// A new album: its card and then its first song are there without a sync, and the catalog's album finds the card.
+    func testNewAlbumsCardAndFirstSongAreThereOnArrival() async throws {
+        forum.topics = [.init(id: 50, name: "Artist", lastDate: 0)]
+        _ = await sync()
+        let library = LibraryStore(path: path, readAllNow: true)
+        forum.add(100, topic: 50, text: "Album · 2020\n#tmalbum #tm_abc123\ntm: v=1; type=album; it=777")
+        forum.addSong(101, topic: 50, caption: "#tm_abc123", replyTo: 100)
+        forum.requests = []
+        library.cardArrived(forum.messages[100]!)
+        library.songArrived(try XCTUnwrap(TGApi.parseAudio(forum.messages[101]!, chatId: Fixtures.chat)))
+        for _ in 0..<40 where library.songs.isEmpty { try await Task.sleep(nanoseconds: 50_000_000) }
+        XCTAssertEqual(library.album("tm_abc123")?.itunesId, 777)
+        XCTAssertEqual(library.songs(in: .album("tm_abc123")).map(\.title), ["Song 101"])
+        XCTAssertTrue(forum.requests.isEmpty)
+    }
+
     private func rows(_ sql: String) -> [String] {
         var out: [String] = []
         db.query(sql) { row in out.append(row.string(0) ?? "") }

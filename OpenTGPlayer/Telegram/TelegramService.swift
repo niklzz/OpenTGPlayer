@@ -101,9 +101,14 @@ final class TelegramService: ObservableObject {
                 // New music in the storage (a song, a document, an album card): the library follows on its own.
                 guard let message = update.object("message"), let content = message.object("content") else { break }
                 let chat = message.int64("chat_id")
-                let music = ["messageAudio", "messageDocument"].contains(content.tdType)
-                    || TGApi.caption(of: message).contains(ForumFormat.cardTag)
-                if music { Task { @MainActor in if LibraryStore.shared.storageChatId == chat { LibraryStore.shared.scheduleSync(because: "new music") } } }
+                let isCard = TGApi.caption(of: message).contains(ForumFormat.cardTag)
+                guard isCard || ["messageAudio", "messageDocument"].contains(content.tdType) else { break }
+                let audio = message.object("sending_state") == nil ? TGApi.parseAudio(message, chatId: chat) : nil
+                Task { @MainActor in
+                    let library = LibraryStore.shared
+                    guard library.storageChatId == chat else { return }
+                    if isCard { library.cardArrived(message) } else if let audio { library.songArrived(audio) } else { library.scheduleSync(because: "new music") }
+                }
             case "updateForumTopicInfo":
                 guard let info = update.object("info") else { break }
                 let chat = info.int64("chat_id"), copy = info as NSDictionary

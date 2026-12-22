@@ -49,6 +49,22 @@ final class StageThreeTests: XCTestCase {
         XCTAssertEqual(player.state.current?.id, numbEntry)
     }
 
+    /// An album played while it still comes: a sample still ahead becomes the song once that is in the library.
+    func testSamplesAheadBecomeTheSongsThatArrived() {
+        let library = Fixtures.library(), player = PlayerController.shared
+        let numb = library.songs.first { $0.title == "Numb" }!
+        // Deezer's ids are negative: found by names, so the fixture needs no iTunes links.
+        let ahead = Catalog.Track(id: -5, albumId: 1, title: numb.title, artist: numb.artist, album: "", number: 1, disc: 1,
+                                  duration: numb.duration, preview: URL(string: "https://example.invalid/s.m4a"), artwork: nil, link: nil, year: nil)
+        player.play([Song(sample: sample(1)), Song(sample: ahead), Song(sample: sample(2))])
+        let entries = player.entries.map(\.id)
+        player.takeArrived(library)
+        XCTAssertEqual(player.queue.map(\.isSample), [true, false, true])
+        XCTAssertEqual(player.queue[1].title, "Numb")
+        XCTAssertEqual(player.entries.map(\.id), entries)
+        player.stage([])
+    }
+
     func testPausedQueueStaysPausedAfterSample() {
         Fixtures.stagePlayer(library, playing: false)
         player.playSample(sample(1))

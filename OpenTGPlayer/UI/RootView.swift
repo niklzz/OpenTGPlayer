@@ -29,6 +29,7 @@ struct RootView: View {
             }
         }
         .onReceive(library.$songs) { songs in player.refresh(from: songs) }
+        .onChange(of: library.songs.count) { _ in player.takeArrived(library) }   // after the change: it needs the new lookups
         .onChange(of: scenePhase) { phase in
             Log.setActive(phase == .active)
             Log.info("app", "scene \(phase)")

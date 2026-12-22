@@ -401,6 +401,17 @@ final class PlayerController: ObservableObject {
         if var point = returnPoint, point.state.refresh(fresh) { returnPoint = point }
     }
 
+    /// An ordered album is played while it still comes: samples whose songs are in the library by now become those
+    /// songs, in place. The one playing stays a sample till it is loaded again.
+    func takeArrived(_ library: LibraryStore, currentToo: Bool = false) {
+        var updated = state
+        for position in updated.entries.indices where currentToo || position != updated.index {
+            guard let track = updated.entries[position].song.sample, let song = library.song(of: track) else { continue }
+            updated.entries[position].song = song
+        }
+        if updated.entries != state.entries { state = updated }
+    }
+
     // MARK: Controls
 
     func togglePlay() {
@@ -516,6 +527,7 @@ final class PlayerController: ObservableObject {
 
     /// Loads the current entry; `startTime`: the second to start from (back from a sample).
     private func loadCurrent(autoPlay: Bool, startTime: Double = 0) {
+        if current?.isSample == true { takeArrived(LibraryStore.shared, currentToo: true) }
         guard let song = current else { return }
         wantsPlayback = autoPlay
         listen.reset()

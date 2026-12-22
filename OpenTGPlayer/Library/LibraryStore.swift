@@ -96,7 +96,8 @@ final class LibraryStore: ObservableObject {
         """)
         // Libraries from before the storage forum: the columns are added once, the error after that is expected.
         for column in ["topic_id INTEGER DEFAULT 0", "reply_to INTEGER DEFAULT 0", "media_album_id INTEGER DEFAULT 0",
-                       "tm_id TEXT", "file_unique_id TEXT", "track_no INTEGER DEFAULT 0", "album_key TEXT", "track_uid TEXT", "thumb_remote TEXT"] {
+                       "tm_id TEXT", "file_unique_id TEXT", "track_no INTEGER DEFAULT 0", "album_key TEXT", "track_uid TEXT", "thumb_remote TEXT",
+                       "live INTEGER DEFAULT 0"] {   // added by songArrived, no sync has been past it yet
             db.exec("ALTER TABLE songs ADD COLUMN \(column)")
         }
         db.exec("ALTER TABLE albums ADD COLUMN itunes_id INTEGER")
@@ -645,6 +646,42 @@ final class LibraryStore: ObservableObject {
         }
     }
 
+    /// A song of an album we know, just posted into the storage (the server sends an ordered album track by track):
+    /// in the library at once, from the message itself, without reading the forum. Anything else is left to a sync.
+    func songArrived(_ audio: TGAudio) {
+        guard let storage, storage.id == audio.chatId, storage.lastSync > 0,
+              let key = audio.tmId.map({ "tm_" + $0 }) else { return scheduleSync(because: "new music") }
+        var hasCard = false, known = false
+        db.query("SELECT 1 FROM albums WHERE chat_id = ? AND key = ?", [audio.chatId, key]) { _ in hasCard = true }
+        guard hasCard else { return scheduleSync(because: "new music") }
+        let id = Song.makeId(chatId: audio.chatId, messageId: audio.messageId)
+        db.query("SELECT 1 FROM songs WHERE id = ?", [id]) { _ in known = true }
+        guard !known else { return }
+        Log.info("library", "arrived \(id) \"\(audio.title)\"")
+        insert([audio], arrivedInto: key)
+        showArrived()
+    }
+
+    /// A new album's card, posted before its first song: saved at once too, or that song would wait for a sync.
+    /// The sync still follows, for the artist.
+    func cardArrived(_ message: TDObject) {
+        scheduleSync(because: "new album")
+        let topic = TGApi.topicId(of: message), service = serverTopics
+        guard let storage, storage.lastSync > 0, topic != service.orders, topic != service.service,
+              let card = ForumFormat.parseCard(TGApi.caption(of: message), topicId: topic, messageId: message.int64("id")) else { return }
+        save(card, cover: TGApi.photoRemote(of: message), liked: false, chatId: storage.id)
+        showArrived()
+    }
+
+    private func showArrived() {
+        arrivals?.cancel()
+        arrivals = Task {   // a group of ten comes as ten messages: one reload for them
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            if !Task.isCancelled { reloadLibrary() }
+        }
+    }
+    private var arrivals: Task<Void, Never>?
+
     /// Each topic's info as TDLib last sent it. TDLib sends a topic's info whenever it loads the topic into memory
     /// (the first read of the forum after launch sends all of them), not only when it changes: only a change syncs.
     private var topicInfos: [Int64: NSDictionary] = [:]
@@ -739,8 +776,12 @@ final class LibraryStore: ObservableObject {
     private nonisolated func syncChat(_ chat: SyncedChat) async throws -> Int {
         let hiddenTopics = try await readForumLayout(chat)
         await reloadLibrary()   // artists and albums show before all the songs are read
-        var known = Set<Int64>()
-        db.query("SELECT message_id FROM songs WHERE chat_id = ?", [chat.id]) { row in known.insert(row.int64(0)) }
+        // Songs added on arrival don't say that everything older is here too: an incremental read doesn't stop at them.
+        var known = Set<Int64>(), arrived = Set<Int64>()
+        db.query("SELECT message_id, live FROM songs WHERE chat_id = ?", [chat.id]) { row in
+            known.insert(row.int64(0))
+            if row.bool(1) { arrived.insert(row.int64(0)) }
+        }
         // A new links.json means the helper changed the forum (it may have deleted or re-sent songs): read it all.
         let links = try await linksMessage(chat)
         let incremental = chat.lastSync > 0 && !(links.map { linksChanged($0, chat: chat) } ?? false)
@@ -754,7 +795,7 @@ final class LibraryStore: ObservableObject {
             while true {
                 let page = try await TGApi.audioPage(chatId: chat.id, from: from, documents: documents)
                 if page.rawCount == 0 { break }
-                let reachedKnown = page.items.contains { known.contains($0.messageId) }  // before this page joins known
+                let reachedKnown = page.items.contains { known.contains($0.messageId) && !arrived.contains($0.messageId) }  // before this page joins known
                 let fresh = page.items.filter { !known.contains($0.messageId) && !hiddenTopics.contains($0.topicId) }
                 if !incremental {
                     let thumbs = page.items.filter { known.contains($0.messageId) && $0.thumbRemote != nil }
@@ -787,11 +828,15 @@ final class LibraryStore: ObservableObject {
         try await readLiked(chat)
         relink(chatId: chat.id)
         try await readForumPlaylists(chat)
+        db.transaction {
+            for id in arrived { db.run("UPDATE songs SET live = 0 WHERE chat_id = ? AND message_id = ?", [chat.id, id]) }
+        }
         db.run("UPDATE chats SET last_sync = ? WHERE chat_id = ?", [Date().timeIntervalSince1970, chat.id])
         return added
     }
 
-    private nonisolated func insert(_ items: [TGAudio]) {
+    /// `arrivedInto`: the album of songs added on arrival (`songArrived`); a sync links its songs itself (`relink`).
+    private nonisolated func insert(_ items: [TGAudio], arrivedInto album: String? = nil) {
         db.transaction {
             for item in items {
                 db.run("""
@@ -802,6 +847,9 @@ final class LibraryStore: ObservableObject {
                       item.title, item.artist, item.duration, item.fileName, item.mime, item.size, item.date,
                       Double(item.date), item.topicId, item.replyTo, item.mediaAlbumId, item.tmId, item.fileUniqueId,
                       ForumFormat.trackNumber(fileName: item.fileName) ?? 0, item.trackUid, item.thumbRemote])
+                if let album {
+                    db.run("UPDATE songs SET album_key = ?, live = 1 WHERE chat_id = ? AND message_id = ?", [album, item.chatId, item.messageId])
+                }
             }
         }
     }
@@ -865,21 +913,25 @@ final class LibraryStore: ObservableObject {
             }
             for key in stale { db.run("DELETE FROM albums WHERE chat_id = ? AND key = ?", [chat.id, key]) }
             for (card, cover, liked) in cards {
-                // A new photo on the card drops the cover kept for the old one. Compared by unique_id: the remote id
-                // differs on every read, comparing it wiped the cover at each sync and the card blinked.
-                // A row from before cover_uid keeps its cover and just takes the uid.
-                db.run("""
-                INSERT INTO albums(chat_id, key, title, year, kind, topic_id, card_message_id, cover_remote, cover_uid, itunes_id, liked, hot)
-                VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(chat_id, key) DO UPDATE SET title = excluded.title, year = excluded.year, kind = excluded.kind,
-                    topic_id = excluded.topic_id, card_message_id = excluded.card_message_id, itunes_id = excluded.itunes_id,
-                    cover_file = CASE WHEN cover_uid IS NULL OR cover_uid IS excluded.cover_uid THEN cover_file ELSE NULL END,
-                    cover_remote = excluded.cover_remote, cover_uid = excluded.cover_uid, liked = excluded.liked, hot = excluded.hot
-                """, [chat.id, card.key, card.title, card.year, card.kind, card.topicId, card.messageId, cover?.id, cover?.uid, card.itunesId, liked,
-                      card.hot.map(String.init).joined(separator: ",")])
+                save(card, cover: cover, liked: liked, chatId: chat.id)
             }
         }
         return hidden
+    }
+
+    private nonisolated func save(_ card: ForumFormat.Card, cover: (id: String, uid: String?)?, liked: Bool, chatId: Int64) {
+        // A new photo on the card drops the cover kept for the old one. Compared by unique_id: the remote id
+        // differs on every read, comparing it wiped the cover at each sync and the card blinked.
+        // A row from before cover_uid keeps its cover and just takes the uid.
+        db.run("""
+        INSERT INTO albums(chat_id, key, title, year, kind, topic_id, card_message_id, cover_remote, cover_uid, itunes_id, liked, hot)
+        VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(chat_id, key) DO UPDATE SET title = excluded.title, year = excluded.year, kind = excluded.kind,
+            topic_id = excluded.topic_id, card_message_id = excluded.card_message_id, itunes_id = excluded.itunes_id,
+            cover_file = CASE WHEN cover_uid IS NULL OR cover_uid IS excluded.cover_uid THEN cover_file ELSE NULL END,
+            cover_remote = excluded.cover_remote, cover_uid = excluded.cover_uid, liked = excluded.liked, hot = excluded.hot
+        """, [chatId, card.key, card.title, card.year, card.kind, card.topicId, card.messageId, cover?.id, cover?.uid, card.itunesId, liked,
+              card.hot.map(String.init).joined(separator: ",")])
     }
 
     /// The forum's playlist topics as local playlists, matched by their #pl_ key: the topic's songs in the order

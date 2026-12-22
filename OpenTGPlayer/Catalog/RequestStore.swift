@@ -297,9 +297,9 @@ final class RequestStore: ObservableObject {
             var rounds = 0
             while !Task.isCancelled, requests.contains(where: { $0.status.isOpen }) {
                 await refresh()
-                // While the server uploads, read the library every half minute so the album's progress shows.
+                // The songs come in by themselves (LibraryStore.songArrived); a read every two minutes is for missed ones.
                 rounds += 1
-                if rounds % 5 == 0, requests.contains(where: { $0.status == .working }) { library.scheduleSync(after: 0, because: "a request is uploading") }
+                if rounds % 20 == 0, requests.contains(where: { $0.status == .working }) { library.scheduleSync(after: 0, because: "a request is uploading") }
                 try? await Task.sleep(nanoseconds: 6_000_000_000)
             }
             polling = nil

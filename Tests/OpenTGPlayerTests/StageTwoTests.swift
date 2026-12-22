@@ -161,6 +161,23 @@ final class StageTwoTests: XCTestCase {
         XCTAssertTrue(library.song(Fixtures.id(104))?.isDownloaded == true)
     }
 
+    /// iTunes states 11 tracks for an album of 10 songs: all ten in Telegram is the whole album.
+    func testAlbumIsWholeByItsSongListNotByTheStatedCount() {
+        let library = Fixtures.library(), card = library.album("tm_a1")!, id: Int64 = 9_000_002
+        let have = library.albumCounts(album: card).inTG
+        defer { Catalog.forgetCachedAlbum(id) }
+        let state = { AlbumState.of(card, itunesId: id, total: have + 1, library: library, requests: RequestStore.shared) }
+        let share = { (state: AlbumState?) -> Int? in
+            switch state {
+            case .inTG(_, let of)?, .onPhone(_, let of)?: return of
+            default: return nil
+            }
+        }
+        XCTAssertEqual(share(state()), have + 1)   // nothing better known yet
+        Catalog.rememberCount(id: id, count: have)
+        XCTAssertEqual(share(state()), have)
+    }
+
     func testSavedTracklistIsKeptForOfflineViewing() {
         let album = Catalog.Album(id: 9_000_001, title: "Cached", artist: "Band", artistId: 1, year: 2020,
                                   count: 2, artwork: nil, link: nil)

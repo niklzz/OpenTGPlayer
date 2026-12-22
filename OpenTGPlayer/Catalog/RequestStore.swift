@@ -318,6 +318,8 @@ final class RequestStore: ObservableObject {
             update(request.id, status: status)
             if status == .done {
                 finished = true
+                // Ordered from the search, its page never opened: the song list says how many songs make it whole.
+                if request.itunesTrack == nil, Catalog.cachedCount(id: request.itunesAlbum) == nil { _ = try? await lookup(request.itunesAlbum) }
                 // The server's thumbs-up doesn't mean every track has reached Telegram yet: the library is
                 // synced below, and the toast leads to the album, where the actual counts are shown.
                 ToastCenter.shared.show(.done, String(localized: "Request finished"), "“\(request.title)” · \(request.subtitle)",

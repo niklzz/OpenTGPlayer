@@ -339,12 +339,10 @@ final class LibraryStore: ObservableObject {
         return a.trackNo > 0 && a.trackNo == b.trackNo && a.albumKey != nil && a.albumKey == b.albumKey
     }
 
-    /// The release size the app knows without the catalog tracklist: a request's total, else the count
-    /// remembered when the catalog album page was last read.
+    /// The release size the app knows without the catalog tracklist at hand (Catalog.size).
     func knownAlbumTotal(catalogId: Int64?) -> Int {
         guard let catalogId else { return 0 }
-        if let total = RequestStore.shared.latest(album: catalogId)?.total, total > 0 { return total }
-        return Catalog.cachedCount(id: catalogId) ?? 0
+        return Catalog.size(id: catalogId, stated: RequestStore.shared.latest(album: catalogId)?.total)
     }
 
     /// Whether this card is still the same album in the current storage (confirmed actions bind to it).

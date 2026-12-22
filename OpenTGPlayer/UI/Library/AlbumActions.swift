@@ -38,15 +38,14 @@ struct AlbumActionsBar: View {
 
     private var counts: AlbumCounts {
         if let tracks, !tracks.isEmpty {
-            return library.albumCounts(tracks: tracks, total: catalog?.count ?? tracks.count)
+            return library.albumCounts(tracks: tracks)
         }
         if let album {
-            let catalogTotal = catalog?.count ?? 0
-            let total = catalogTotal > 0 ? catalogTotal : library.knownAlbumTotal(catalogId: album.itunesId)
+            let total = catalog.map { Catalog.size(id: $0.id, stated: $0.count) } ?? library.knownAlbumTotal(catalogId: album.itunesId)
             return library.albumCounts(album: album, total: total > 0 ? total : nil)
         }
         if let catalog {
-            let total = catalog.count > 0 ? catalog.count : (Catalog.cachedCount(id: catalog.id) ?? 0)
+            let total = Catalog.size(id: catalog.id, stated: catalog.count)
             return AlbumCounts(total: total, inTG: 0, onPhone: 0)
         }
         return AlbumCounts(total: 0, inTG: 0, onPhone: 0)
@@ -393,7 +392,7 @@ struct AlbumDownloadButton: View {
         if songs.contains(where: { library.downloading.contains($0.id) }) { return .loading(Double(have) / Double(max(songs.count, 1))) }
         if !songs.isEmpty && have == songs.count { return .onPhone }
         if have > 0 { return .partPhone(Double(have) / Double(songs.count)) }
-        if let total = catalog?.count, total > songs.count, !songs.isEmpty { return .partTG(Double(songs.count) / Double(total)) }
+        if let total = catalog.map({ Catalog.size(id: $0.id, stated: $0.count) }), total > songs.count, !songs.isEmpty { return .partTG(Double(songs.count) / Double(total)) }
         return .inTG
     }
 

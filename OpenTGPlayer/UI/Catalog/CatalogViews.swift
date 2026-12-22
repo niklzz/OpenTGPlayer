@@ -62,13 +62,14 @@ enum AlbumState: Equatable {
     case onPhone(have: Int, of: Int)
 
     /// Counts come from LibraryStore.albumCounts — the same base as the album page. `total` is the album's
-    /// length when the catalog knows it; nil: the request total or a remembered catalog count is used.
+    /// length as the catalog states it; nil: the request's. The song list, once read, comes before both (Catalog.size).
     /// nil: no badge (not yours and not asked for).
     @MainActor static func of(_ album: Album?, itunesId: Int64? = nil, total: Int? = nil,
                               library: LibraryStore, requests: RequestStore) -> AlbumState? {
         let catalogId = itunesId ?? album?.itunesId
         let request = catalogId.flatMap { requests.latest(album: $0) }
-        let known = (total ?? 0) > 0 ? total! : request?.total ?? catalogId.flatMap { Catalog.cachedCount(id: $0) } ?? 0
+        let stated = (total ?? 0) > 0 ? total : request?.total
+        let known = catalogId.map { Catalog.size(id: $0, stated: stated) } ?? stated ?? 0
         let counts: AlbumCounts
         if let album {
             counts = library.albumCounts(album: album, total: known > 0 ? known : nil)
@@ -393,7 +394,7 @@ struct CatalogAlbumView: View {
 
     private var counts: AlbumCounts {
         if !tracks.isEmpty { return library.albumCounts(tracks: tracks) }
-        let total = full.count > 0 ? full.count : (Catalog.cachedCount(id: full.id) ?? 0)
+        let total = Catalog.size(id: full.id, stated: full.count)
         if let card { return library.albumCounts(album: card, total: total > 0 ? total : nil) }
         return AlbumCounts(total: total, inTG: 0, onPhone: 0)
     }

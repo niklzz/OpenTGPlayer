@@ -25,7 +25,7 @@ enum Catalog {
         let artist: String
         let artistId: Int64
         let year: Int?
-        let count: Int
+        var count: Int         // iTunes's own figure till the songs are read: it may be more than there are (Catalog.size)
         let artwork: String?
         let link: URL?
 
@@ -89,12 +89,13 @@ enum Catalog {
         if rows.isEmpty, region != "us" {
             rows = try await query(["id": String(id), "entity": "song", "limit": "200", "country": region], path: "lookup")
         }
-        guard let head = rows.first(where: { $0.string("wrapperType") == "collection" }).flatMap(album) else {
+        guard var head = rows.first(where: { $0.string("wrapperType") == "collection" }).flatMap(album) else {
             throw URLError(.resourceUnavailable)
         }
         var tracks = rows.filter { $0.string("wrapperType") == "track" }.compactMap(track)
             .sorted { ($0.disc, $0.number) < ($1.disc, $1.number) }
         for index in tracks.indices { tracks[index].sequence = index + 1 }
+        if !tracks.isEmpty { head.count = tracks.count }
         return (head, tracks)
     }
 
@@ -170,6 +171,12 @@ enum Catalog {
 
     static func cachedCount(id: Int64) -> Int? {
         savedCounts()[String(id)]
+    }
+
+    /// How many songs a release has: by its song list, once it was read; till then what iTunes says of the album. That
+    /// may count something that isn't a song (Flick of the Switch: 11, with 10 songs), which nobody can ever add.
+    static func size(id: Int64, stated: Int?) -> Int {
+        cachedCount(id: id) ?? stated ?? 0
     }
 
     private static func savedCounts() -> [String: Int] {

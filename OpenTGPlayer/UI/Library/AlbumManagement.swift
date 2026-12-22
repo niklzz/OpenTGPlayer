@@ -34,7 +34,7 @@ extension LibraryStore {
         if let counts {
             resolved = counts
         } else if let tracks, !tracks.isEmpty {
-            resolved = albumCounts(tracks: tracks, total: catalog?.count ?? tracks.count)
+            resolved = albumCounts(tracks: tracks)
         } else {
             let size = knownAlbumTotal(catalogId: album.itunesId)
             resolved = albumCounts(album: album, total: size > 0 ? size : nil)

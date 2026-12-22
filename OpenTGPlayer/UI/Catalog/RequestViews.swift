@@ -97,12 +97,12 @@ enum CatalogAlbumStatus: Equatable {
         let card = card ?? library.ownedAlbum(album)
         let counts: AlbumCounts
         if let tracks, !tracks.isEmpty {
-            counts = library.albumCounts(tracks: tracks, total: album.count > 0 ? album.count : nil)
+            counts = library.albumCounts(tracks: tracks)
         } else if let card {
-            let total = album.count > 0 ? album.count : (Catalog.cachedCount(id: album.id) ?? 0)
+            let total = Catalog.size(id: album.id, stated: album.count)
             counts = library.albumCounts(album: card, total: total > 0 ? total : nil)
         } else {
-            let total = album.count > 0 ? album.count : (Catalog.cachedCount(id: album.id) ?? 0)
+            let total = Catalog.size(id: album.id, stated: album.count)
             counts = AlbumCounts(total: total, inTG: 0, onPhone: 0)
         }
         let total = counts.total > 0 ? max(counts.total, counts.inTG) : 0

@@ -134,8 +134,8 @@ enum ForumFormat {
     }
 
     /// The album key of every message, by the first rule that holds: its #tm_ id (or its media
-    /// group's), a reply to a card, the nearest card above it in the same topic. No key: the
-    /// artist's Singles.
+    /// group's), a reply to a card, the nearest card above it in the same topic (only without a #tm_ id: a song that
+    /// names its album is never another's). No key: the artist's Singles.
     static func link(_ items: [Item], cards: [Card]) -> [Int64: String] {
         let byKey = Dictionary(cards.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
         let byMessage = Dictionary(cards.map { ($0.messageId, $0) }, uniquingKeysWith: { first, _ in first })
@@ -151,7 +151,7 @@ enum ForumFormat {
                 result[item.messageId] = "tm_" + tmId
             } else if let card = byMessage[item.replyTo], card.topicId == item.topicId {
                 result[item.messageId] = card.key
-            } else if let card = cardsByTopic[item.topicId]?.last(where: { $0.messageId < item.messageId }) {
+            } else if tmId == nil, let card = cardsByTopic[item.topicId]?.last(where: { $0.messageId < item.messageId }) {
                 result[item.messageId] = card.key
             }
         }

@@ -50,7 +50,7 @@ let items = [
     I(messageId: 301, topicId: 17, replyTo: 300, mediaAlbumId: 0, tmId: "p81zqa"),
     I(messageId: 10, topicId: 17, replyTo: 0, mediaAlbumId: 0, tmId: nil),         // above every card → Singles
     I(messageId: 600, topicId: 99, replyTo: 0, mediaAlbumId: 0, tmId: nil),        // another artist, no cards
-    I(messageId: 601, topicId: 17, replyTo: 0, mediaAlbumId: 0, tmId: "zzzzzz"),   // unknown id → nearest card above
+    I(messageId: 601, topicId: 17, replyTo: 0, mediaAlbumId: 0, tmId: "zzzzzz"),   // unknown id: its card isn't read yet
 ]
 let links = ForumFormat.link(items, cards: [bare, card, single])
 check(links[51] == "card:50", "nearest card above")
@@ -59,7 +59,7 @@ check(links[400] == "tm_k3f9x2", "id wins over position")
 check(links[401] == "tm_k3f9x2", "reply to card")
 check(links[301] == "tm_p81zqa", "single card")
 check(links[10] == nil && links[600] == nil, "singles")
-check(links[601] == "tm_p81zqa", "unknown id falls back to position: \(String(describing: links[601]))")
+check(links[601] == nil, "a song that names its album is never put into another: \(String(describing: links[601]))")
 // Our track ids and the helper's links.json (helper/app/items.py snapshot).
 check(ForumFormat.trackUid(in: "#tm_abc123 #tr_k3f9x2a") == "k3f9x2a" && ForumFormat.trackUid(in: "#tm_abc123") == nil, "track uid")
 check(ForumFormat.albumId(in: "#tm_abc123 #tr_k3f9x2a") == "abc123", "album id next to a track uid")

@@ -10,6 +10,7 @@ private final class FakeForum {
     var messages: [Int64: TDObject] = [:]
     var files: [String: String] = [:]          // remote id → path
     var requests: [TDObject] = []
+    var unindexed: Set<Int64> = []             // just posted: the search doesn't find them yet
     /// Runs before each answer: to fail it, or to change the forum between two pages.
     var before: (TDObject) throws -> Void = { _ in }
 
@@ -62,7 +63,7 @@ private final class FakeForum {
             let from = request.int64("from_message_id"), query = request.string("query")
             let type = ["searchMessagesFilterAudio": "messageAudio", "searchMessagesFilterDocument": "messageDocument"][request.object("filter")?.tdType ?? ""]
             let found = messages.keys.sorted(by: >).filter { id in
-                (from == 0 || id < from) && (type == nil || messages[id]!.object("content")?.tdType == type)
+                (from == 0 || id < from) && !(type == nil && unindexed.contains(id)) && (type == nil || messages[id]!.object("content")?.tdType == type)
                     && (query.isEmpty || TGApi.caption(of: messages[id]!).contains(query))
             }
             let page = found.prefix(request.int("limit"))
@@ -138,6 +139,29 @@ final class SyncTests: XCTestCase {
         XCTAssertEqual(library.album("tm_abc123")?.itunesId, 777)
         XCTAssertEqual(library.songs(in: .album("tm_abc123")).map(\.title), ["Song 101"])
         XCTAssertTrue(forum.requests.isEmpty)
+    }
+
+    /// 2026-12-23, "Back In Black": a sync right after the card's arrival didn't find it by the search, dropped the album,
+    /// and its songs went to the card above, another album.
+    func testNewCardTheSearchDoesNotShowYetStays() async throws {
+        forum.topics = [.init(id: 50, name: "Artist", lastDate: 0)]
+        forum.add(90, topic: 50, text: "Older · 1983\n#tmalbum #tm_old123\ntm: v=1; type=album; it=776")
+        forum.addSong(91, topic: 50, caption: "#tm_old123", replyTo: 90)
+        _ = await sync()
+        forum.add(100, topic: 50, text: "Album · 2020\n#tmalbum #tm_abc123\ntm: v=1; type=album; it=777")
+        forum.unindexed = [100]
+        let library = LibraryStore(path: path, readAllNow: true)
+        library.cardArrived(forum.messages[100]!)
+        _ = await sync()
+        XCTAssertEqual(rows("SELECT key FROM albums ORDER BY key"), ["tm_abc123", "tm_old123"], "arrived, then a sync")
+        db.run("DELETE FROM albums WHERE key = 'tm_abc123'")   // the app was closed when the card came
+        forum.addSong(101, topic: 50, caption: "#tm_abc123", replyTo: 100)
+        _ = await sync()
+        XCTAssertEqual(rows("SELECT album_key FROM songs ORDER BY message_id"), ["tm_old123", "tm_abc123"])
+        forum.messages[100] = nil
+        forum.messages[101] = nil
+        _ = await sync()
+        XCTAssertEqual(rows("SELECT key FROM albums"), ["tm_old123"], "a deleted card still goes")
     }
 
     private func rows(_ sql: String) -> [String] {

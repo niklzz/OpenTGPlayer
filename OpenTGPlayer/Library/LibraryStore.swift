@@ -832,6 +832,7 @@ final class LibraryStore: ObservableObject {
         if let links { try await readLinks(chat, message: links) }
         await sendTaps(olderThan: Date().timeIntervalSince1970 - 60)   // a tap of the last minute may still be on its way
         try await readLiked(chat)
+        try await readMissingCards(chat)
         relink(chatId: chat.id)
         try await readForumPlaylists(chat)
         db.transaction {
@@ -900,7 +901,14 @@ final class LibraryStore: ObservableObject {
                [serviceTopics[ForumFormat.ordersTag] ?? 0, serviceTopics[ForumFormat.serviceTag] ?? 0, chat.id])
         await setStatus("Reading albums…")
         var cards: [(ForumFormat.Card, (id: String, uid: String?)?, Bool)] = []
-        for message in try await TGApi.tagged(ForumFormat.cardTag, chatId: chat.id) {
+        let tagged = try await TGApi.tagged(ForumFormat.cardTag, chatId: chat.id)
+        // The search is behind: a card it doesn't show may have been posted a minute ago. Gone is what isn't there by id.
+        let shown = Set(tagged.map { $0.int64("id") })
+        var unseen: [Int64] = []
+        db.query("SELECT card_message_id FROM albums WHERE chat_id = ?", [chat.id]) { row in
+            if !shown.contains(row.int64(0)) { unseen.append(row.int64(0)) }
+        }
+        for message in tagged + (try await TGApi.messages(chatId: chat.id, ids: unseen)) {
             let topic = TGApi.topicId(of: message)
             guard !hidden.contains(topic),
                   let card = ForumFormat.parseCard(TGApi.caption(of: message), topicId: topic, messageId: message.int64("id"))
@@ -1077,6 +1085,20 @@ final class LibraryStore: ObservableObject {
                 db.run("DELETE FROM lyrics WHERE song_id = ?", [id])
                 db.run("DELETE FROM songs WHERE id = ?", [id])
             }
+        }
+    }
+
+    /// Songs whose album we don't know: its card was just posted and the search doesn't show it yet. They reply to it.
+    private nonisolated func readMissingCards(_ chat: SyncedChat) async throws {
+        var ids: [Int64] = []
+        db.query("""
+        SELECT DISTINCT reply_to FROM songs s WHERE chat_id = ? AND tm_id IS NOT NULL AND reply_to != 0
+            AND NOT EXISTS (SELECT 1 FROM albums a WHERE a.chat_id = s.chat_id AND a.key = 'tm_' || s.tm_id)
+        """, [chat.id]) { row in ids.append(row.int64(0)) }
+        for message in try await TGApi.messages(chatId: chat.id, ids: ids) {
+            guard let card = ForumFormat.parseCard(TGApi.caption(of: message), topicId: TGApi.topicId(of: message),
+                                                   messageId: message.int64("id")) else { continue }
+            save(card, cover: TGApi.photoRemote(of: message), liked: TGApi.chosen(LibraryStore.heart, in: message), chatId: chat.id)
         }
     }
 

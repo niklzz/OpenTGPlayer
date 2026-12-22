@@ -276,12 +276,17 @@ enum TGApi {
 
     /// Which of these messages still exist (the rest were deleted). Throws rather than guess.
     static func existing(chatId: Int64, ids: [Int64]) async throws -> Set<Int64> {
-        var out = Set<Int64>()
+        Set(try await messages(chatId: chatId, ids: ids).map { $0.int64("id") })
+    }
+
+    /// These messages, without the deleted ones. By id: the search is seconds to minutes behind what was just sent.
+    static func messages(chatId: Int64, ids: [Int64]) async throws -> [TDObject] {
+        var out: [TDObject] = []
         for start in stride(from: 0, to: ids.count, by: 100) {
             let found = try await send(["@type": "getMessages", "chat_id": chatId,
                                         "message_ids": Array(ids[start..<min(start + 100, ids.count)])])
             // A deleted message comes back as null in its place: objects() would drop the whole array.
-            ((found["messages"] as? [Any]) ?? []).compactMap { $0 as? TDObject }.forEach { out.insert($0.int64("id")) }
+            out += ((found["messages"] as? [Any]) ?? []).compactMap { $0 as? TDObject }
         }
         return out
     }

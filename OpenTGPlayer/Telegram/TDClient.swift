@@ -96,8 +96,10 @@ final class TDClient {
         }
     }
 
+    /// A pool per answer: this thread never ends, so without one nothing parsed on it was ever freed (1.4 GB in
+    /// three minutes of reading the forum).
     private func receiveLoop() {
-        while true { receive() }
+        while true { autoreleasepool { receive() } }
     }
 
     private func receive() {

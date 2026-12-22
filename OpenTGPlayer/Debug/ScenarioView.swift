@@ -94,6 +94,12 @@ struct ScenarioView: View {
         if scenario.hasPrefix("main") {   // mainPlaying: with Numb in the mini player
             // The whole app over the fixtures: tabs, Create, the Library and Search with their own stacks.
             MainView().fixtureEnvironment(library)
+                .onAppear {
+                    if scenario == "mainRequests" {   // one album on its way: its count floats over the tab bar
+                        requests.request(album: .init(id: 99, title: "Reload", artist: "Metallica", artistId: 1, year: 1997,
+                                                      count: 13, artwork: nil, link: nil))
+                    }
+                }
         } else {
             screens
         }

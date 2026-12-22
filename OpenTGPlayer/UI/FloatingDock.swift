@@ -4,12 +4,12 @@ import SwiftUI
 struct FloatingDock: View {
     @Binding var tab: AppTab
     @Binding var showPlayer: Bool
+    @Binding var requestsOpen: Bool
     var onCreate: () -> Void
     /// The tab that already shows was tapped again.
     var onReselect: (AppTab) -> Void
     @EnvironmentObject private var player: PlayerController
     @ObservedObject private var toasts = ToastCenter.shared
-    @State private var requestsOpen = false
 
     var body: some View {
         VStack(spacing: 8) {
@@ -23,7 +23,10 @@ struct FloatingDock: View {
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
             if player.current != nil {
-                MiniPlayerBar(requestsOpen: $requestsOpen) { showPlayer = true }
+                MiniPlayerBar(requestsOpen: $requestsOpen) {
+                    requestsOpen = false
+                    showPlayer = true
+                }
                     .padding(.horizontal, 10)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             } else {
@@ -36,7 +39,10 @@ struct FloatingDock: View {
                 item("Home", "house", selected: tab == .home) { select(.home) }
                 item("Search", "magnifyingglass", selected: tab == .search) { select(.search) }
                 item("Library", "books.vertical", selected: tab == .library) { select(.library) }
-                item("Create", "plus.app", selected: false, action: onCreate)
+                item("Create", "plus.app", selected: false) {
+                    requestsOpen = false
+                    onCreate()
+                }
             }
             .padding(.top, 7)
             .frame(height: 49, alignment: .top)
@@ -49,6 +55,7 @@ struct FloatingDock: View {
     }
 
     private func select(_ which: AppTab) {
+        requestsOpen = false
         if tab == which { onReselect(which) } else { tab = which }
     }
 

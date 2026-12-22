@@ -186,4 +186,23 @@ final class MotionUITests: XCTestCase {
         library.tap()
         wait("isHittable == true", entries.firstMatch, "the tab goes back to its first page")
     }
+
+    func testTouchBesideTheRequestsClosesThemAndNothingElse() {
+        launch("mainRequests")
+        library.tap()
+        let entry = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'entry-'")).firstMatch
+        XCTAssertTrue(entry.waitForExistence(timeout: 5))
+        let badge = app.buttons["Заявки в работе"], panel = app.staticTexts["Заявки на скачивание"]
+        for _ in 0..<2 {
+            badge.tap()
+            wait("isHittable == true", panel, "requests open")
+            entry.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            wait("exists == false", panel, "closed by a touch beside them")
+            XCTAssertTrue(entry.isHittable, "the page under them didn't take the touch")
+        }
+        badge.tap()
+        wait("isHittable == true", panel, "requests open")
+        app.buttons["Поиск"].firstMatch.tap()
+        wait("exists == false", panel, "closed by another tab")
+    }
 }

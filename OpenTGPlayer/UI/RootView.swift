@@ -44,6 +44,7 @@ struct MainView: View {
     @State private var tab: AppTab = .home
     @State private var stacks = TabStacks()
     @State private var showPlayer = false
+    @State private var requestsOpen = false
     @ObservedObject private var requests = RequestStore.shared
     @ObservedObject private var links = SongLinks.shared
     @State private var showCreate = false
@@ -59,7 +60,13 @@ struct MainView: View {
                 page(.search) { SearchView(focusRequest: searchFocus) }
                 page(.library) { LibraryHomeView(openSearch: { tab = .search }, newPlaylist: askPlaylistName) }
             }
-            FloatingDock(tab: $tab, showPlayer: $showPlayer, onCreate: { showCreate = true },
+            if requestsOpen {
+                // A touch beside the requests closes them, and does nothing else.
+                Color.clear.contentShape(Rectangle()).ignoresSafeArea()
+                    .gesture(DragGesture(minimumDistance: 0).onEnded { _ in requestsOpen = false })
+                    .accessibilityHidden(true)   // VoiceOver has the panel's Hide button
+            }
+            FloatingDock(tab: $tab, showPlayer: $showPlayer, requestsOpen: $requestsOpen, onCreate: { showCreate = true },
                          onReselect: { stacks.popToRoot($0) })
                 .environment(\.zoomNamespace, playerZoom)
         }

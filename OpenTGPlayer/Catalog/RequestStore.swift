@@ -117,6 +117,12 @@ final class RequestStore: ObservableObject {
         return requests.contains { $0.status.isOpen && $0.itunesAlbum == album }
     }
 
+    /// The same for anything by this artist: their topic can't go while the server may still be writing into it.
+    func isActive(artist name: String) -> Bool {
+        let key = CatalogMatch.key(name)
+        return sending.contains { $0.hasSuffix("|\(key)") } || requests.contains { $0.status.isOpen && CatalogMatch.key($0.subtitle) == key }
+    }
+
     /// An open request for the same thing — or, for a track, an open whole-album request that covers it.
     private func hasOpen(album: Int64, track: Int64?) -> Bool {
         requests.contains {

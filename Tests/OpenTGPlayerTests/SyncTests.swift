@@ -73,6 +73,11 @@ private final class FakeForum {
         case "getRemoteFile":
             guard let path = files[request.string("remote_file_id")] else { throw TDError(code: 404, message: "no file") }
             return ["@type": "file", "id": 1, "local": ["path": path, "is_downloading_completed": true]]
+        case "deleteForumTopic":
+            let topic = request.int64("forum_topic_id")
+            topics.removeAll { $0.id == topic }
+            messages = messages.filter { $0.value.object("topic_id")?.int64("forum_topic_id") != topic }
+            return ["@type": "ok"]
         default:
             throw TDError(code: 400, message: "unexpected \(request.tdType)")
         }
@@ -92,7 +97,10 @@ final class SyncTests: XCTestCase {
         TGApi.fakeAnswer = { [forum] in try forum.answer($0) }
     }
 
-    override func tearDown() async throws { TGApi.fakeAnswer = nil }
+    override func tearDown() async throws {
+        TGApi.fakeAnswer = nil
+        PlayerController.shared.stage([])
+    }
 
     /// One sync of a store opened anew, as after a launch.
     private func sync() async -> LibraryStore.SyncOutcome { await LibraryStore(path: path, readAllNow: true).syncAndWait() }
@@ -233,5 +241,92 @@ final class SyncTests: XCTestCase {
         forum.before = { _ in }
         _ = await sync()
         XCTAssertEqual(rows("SELECT message_id FROM songs ORDER BY message_id"), ["1001", "1003"])
+    }
+
+    // MARK: Deleting an artist
+
+    private var deletions: Int { forum.requests.filter { $0.tdType == "deleteForumTopic" }.count }
+    private let idle = RequestStore(library: Fixtures.serverLibrary(), lookup: { _ in throw TDError(code: 404, message: "") },
+                                    resolve: { _, _ in nil }, submit: { _, _, _ in 0 })
+
+    /// Artist 1 has two songs, a third one of theirs lies in artist 2's topic; the player plays the first of the three.
+    private func storeWithQueue() async -> LibraryStore {
+        PlayerController.loadsMedia = false
+        addArtists(2)
+        forum.addSong(3_000, topic: 1)
+        let library = LibraryStore(path: path, readAllNow: true)
+        _ = await library.syncAndWait()
+        for _ in 0..<200 where library.songs.count < 3 { try? await Task.sleep(nanoseconds: 20_000_000) }
+        PlayerController.shared.stage([1_001, 1_002, 3_000].compactMap { library.song(Fixtures.id($0)) }, at: 0)
+        XCTAssertEqual(PlayerController.shared.queue.count, 3)
+        return library
+    }
+
+    func testDeletedArtistLeavesTheLibraryAndTheQueue() async throws {
+        let library = await storeWithQueue()
+        let deleted = await library.deleteFromTelegram(try XCTUnwrap(library.artist(1)), requests: idle)
+        XCTAssertTrue(deleted)
+        XCTAssertEqual(PlayerController.shared.queue.map(\.id), [Fixtures.id(1_002)])
+        XCTAssertEqual(rows("SELECT message_id FROM songs"), ["1002"])
+        XCTAssertEqual(rows("SELECT name FROM artists"), ["Artist 2"])
+        _ = await sync()
+        XCTAssertEqual(rows("SELECT message_id FROM songs"), ["1002"], "nothing comes back")
+    }
+
+    func testRefusedArtistDeletionChangesNothingAndCanBeTriedAgain() async throws {
+        let library = await storeWithQueue(), artist = try XCTUnwrap(library.artist(1))
+        forum.before = { if $0.tdType == "deleteForumTopic" { throw TDError(code: 400, message: "CHAT_ADMIN_REQUIRED") } }
+        let refused = await library.deleteFromTelegram(artist, requests: idle)
+        XCTAssertFalse(refused)
+        XCTAssertEqual(songCount, 3)
+        XCTAssertEqual(PlayerController.shared.queue.count, 3)
+        forum.before = { _ in }
+        let deleted = await library.deleteFromTelegram(artist, requests: idle)
+        XCTAssertTrue(deleted)
+    }
+
+    func testSecondTapWhileTheArtistIsBeingDeletedIsIgnored() async throws {
+        let library = await storeWithQueue(), artist = try XCTUnwrap(library.artist(1)), idle = idle
+        let answered = DispatchSemaphore(value: 0)
+        var asked = 0, second: Bool?
+        forum.before = { request in   // off the main thread, so the second tap runs while Telegram thinks
+            guard request.tdType == "deleteForumTopic" else { return }
+            asked += 1
+            guard asked == 1 else { return }
+            Task { @MainActor in
+                second = await library.deleteFromTelegram(artist, requests: idle)
+                answered.signal()
+            }
+            XCTAssertEqual(answered.wait(timeout: .now() + 5), .success)
+        }
+        let first = await library.deleteFromTelegram(artist, requests: idle)
+        XCTAssertTrue(first)
+        XCTAssertEqual(second, false)
+        XCTAssertEqual(asked, 1)
+    }
+
+    /// The server is still writing into the topic: deleted now, the artist would come back with half an album.
+    func testArtistWithAnOpenRequestIsNotDeleted() async throws {
+        let library = await storeWithQueue()
+        let ordered = Catalog.Album(id: 77, title: "New", artist: "artist 1", artistId: 1, year: 2020, count: 9, artwork: nil, link: nil)
+        let busy = RequestStore(library: Fixtures.serverLibrary(), lookup: { _ in ordered }, resolve: { _, _ in nil },
+                                submit: { _, _, _ in 500 })
+        _ = await busy.requestAlbum(itunesId: 77)
+        XCTAssertTrue(busy.isActive(album: 77))
+        let deleted = await library.deleteFromTelegram(try XCTUnwrap(library.artist(1)), requests: busy)
+        XCTAssertFalse(deleted)
+        XCTAssertEqual(deletions, 0)
+        XCTAssertEqual(songCount, 3)
+        let other = await library.deleteFromTelegram(try XCTUnwrap(library.artist(2)), requests: busy)
+        XCTAssertTrue(other, "someone else's request doesn't matter")
+    }
+
+    /// The page stayed open while the storage changed: the same topic number there is somebody else.
+    func testArtistOfAnotherStorageIsNotDeleted() async {
+        let library = await storeWithQueue()
+        let deleted = await library.deleteFromTelegram(Artist(id: 1, name: "Somebody Else"), requests: idle)
+        XCTAssertFalse(deleted)
+        XCTAssertEqual(deletions, 0)
+        XCTAssertEqual(songCount, 3)
     }
 }

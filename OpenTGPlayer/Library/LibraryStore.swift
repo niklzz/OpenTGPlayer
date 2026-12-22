@@ -24,6 +24,7 @@ final class LibraryStore: ObservableObject {
     @Published private(set) var hiddenItems: [HiddenItem] = []
     /// Album cards with a delete from Telegram running right now (a second tap must not send it again).
     @Published private(set) var deletingAlbums: Set<String> = []
+    private var deletingArtists: Set<Int64> = []
 
     struct HiddenItem: Identifiable, Hashable {
         let kind: String   // "album" (its key) | "artist" (its topic id)
@@ -1333,9 +1334,23 @@ extension LibraryStore {
         return true
     }
 
-    /// For good: the artist's topic with everything in it.
-    func deleteFromTelegram(_ artist: Artist) async -> Bool {
-        let chat = syncedChatId
+    /// For good: the artist's topic with everything in it, under the same conditions as an album.
+    func deleteFromTelegram(_ artist: Artist, requests: RequestStore? = nil) async -> Bool {
+        let chat = syncedChatId, requests = requests ?? .shared
+        var inStorage = false
+        db.query("SELECT 1 FROM artists WHERE chat_id = ? AND topic_id = ? AND name = ?", [chat, artist.id, artist.name]) { _ in inStorage = true }
+        guard inStorage else {
+            ToastCenter.shared.show(.failed, String(localized: "Couldn't delete"),
+                                    String(localized: "It is no longer in the current storage."))
+            return false
+        }
+        guard !requests.isActive(artist: artist.name), !albums(of: artist.id).contains(where: { requests.isActive(album: $0.itunesId) }) else {
+            ToastCenter.shared.show(.failed, String(localized: "The request is still in progress"),
+                                    String(localized: "Hiding and deleting are available after it finishes."))
+            return false
+        }
+        guard deletingArtists.insert(artist.id).inserted else { return false }
+        defer { deletingArtists.remove(artist.id) }
         do {
             try await TGApi.deleteTopic(chatId: chat, topicId: artist.id)
         } catch {
@@ -1344,6 +1359,7 @@ extension LibraryStore {
         }
         var songIds: [String] = []
         db.query("SELECT id FROM songs WHERE chat_id = ? AND topic_id = ?", [chat, artist.id]) { row in songIds.append(row.string(0) ?? "") }
+        PlayerController.shared.dropFromQueue(Set(songIds))
         removeSongs(songIds)
         db.run("DELETE FROM albums WHERE chat_id = ? AND topic_id = ?", [chat, artist.id])
         db.run("DELETE FROM artists WHERE chat_id = ? AND topic_id = ?", [chat, artist.id])

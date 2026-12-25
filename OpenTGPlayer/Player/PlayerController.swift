@@ -22,6 +22,9 @@ final class StreamStatus: ObservableObject {
     /// It waits, and nothing has come for a while.
     @Published private(set) var silent = false
 
+    /// Seconds the song has been waiting though all of it is here: the player is stuck, not Telegram.
+    private(set) var stuck = 0.0
+
     static let silence = 8.0
     private var wasLoading = false
     private var lastReady: Int64 = -1
@@ -39,6 +42,7 @@ final class StreamStatus: ObservableObject {
         wasLoading = false
         lastReady = -1
         lastChange = Date()
+        stuck = 0
         show(share: nil, waiting: false, silent: false)
     }
 
@@ -50,8 +54,10 @@ final class StreamStatus: ObservableObject {
         }
         let waits = loading && wasLoading
         wasLoading = loading
+        let whole = size > 0 && ready >= size
+        stuck = waits && whole ? now.timeIntervalSince(lastChange) : 0
         show(share: size > 0 ? min(1, (Double(ready) / Double(size) * 100).rounded(.down) / 100) : nil,
-             waiting: waits, silent: waits && now.timeIntervalSince(lastChange) >= Self.silence)
+             waiting: waits, silent: waits && !whole && now.timeIntervalSince(lastChange) >= Self.silence)
     }
 
     private func show(share: Double?, waiting: Bool, silent: Bool) {   // only what changed: each one redraws
@@ -175,6 +181,9 @@ final class PlayerController: ObservableObject {
     private let player = AVPlayer()
     private var timeObserver: Any?
     private var statusObservation: NSKeyValueObservation?
+    private var itemObservation: NSKeyValueObservation?
+    /// The current entry was loaded again by itself after it failed or got stuck: that happens once.
+    private var reloaded = false
     private var streamLoader: TelegramStreamLoader?
     private var loadToken = UUID()
     private var currentFileId: Int?
@@ -239,9 +248,7 @@ final class PlayerController: ObservableObject {
             let error = note.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error
             Task { @MainActor in
                 guard let self, let item, item === self.player.currentItem else { return }
-                Log.error("player", "stopped mid-song \(self.current?.id ?? "-"): \(error.map { "\($0)" } ?? "no error")")
-                if self.sampleFailed() { return }
-                self.errorText = error?.localizedDescription ?? "Playback stopped."
+                self.recover("stopped mid-song", error: error)
             }
         }
         NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
@@ -490,8 +497,8 @@ final class PlayerController: ObservableObject {
         #if DEBUG
         if !Self.loadsMedia { return }
         #endif
-        if player.currentItem == nil {
-            loadCurrent(autoPlay: true)
+        if player.currentItem == nil || errorText != nil {   // a failed item never plays again
+            loadCurrent(autoPlay: true, startTime: clock.time)
             return
         }
         activateSession()
@@ -592,8 +599,8 @@ final class PlayerController: ObservableObject {
 
     // MARK: Loading
 
-    /// Loads the current entry; `startTime`: the second to start from (back from a sample).
-    private func loadCurrent(autoPlay: Bool, startTime: Double = 0) {
+    /// Loads the current entry; `startTime`: the second to start from (back from a sample); `again`: see `recover`.
+    private func loadCurrent(autoPlay: Bool, startTime: Double = 0, again: Bool = false) {
         if current?.isSample == true { takeArrived(LibraryStore.shared, currentToo: true) }
         guard let song = current else { return }
         wantsPlayback = autoPlay
@@ -608,6 +615,8 @@ final class PlayerController: ObservableObject {
         Log.info("player", "load \(song.id) \"\(song.title)\" · \(song.displayArtist), \(song.fileExtension), autoplay \(autoPlay), queue \(index + 1)/\(state.entries.count)")
         let token = UUID()
         loadToken = token
+        reloaded = again
+        itemObservation = nil
         errorText = nil
         isLoading = true
         duration = Double(song.duration)
@@ -635,6 +644,7 @@ final class PlayerController: ObservableObject {
                 let item = try await makeItem(for: song, token: token)
                 guard token == loadToken else { return }
                 if startTime > 0 { seeksRunning += 1 }   // the new item's first ticks say 0 until the seek lands
+                observe(item)
                 player.replaceCurrentItem(with: item)
                 if startTime > 0 {
                     await Self.waitUntilReady(item)
@@ -664,6 +674,40 @@ final class PlayerController: ObservableObject {
         }
     }
 
+    /// A failed item leaves the player "waiting" for ever: `timeControlStatus` doesn't change, so it is watched itself.
+    private func observe(_ item: AVPlayerItem) {
+        itemObservation = item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
+            guard item.status == .failed else { return }
+            Task { @MainActor in
+                guard let self, item === self.player.currentItem else { return }
+                self.recover("item failed", error: item.error)
+            }
+        }
+    }
+
+    /// The song failed, or it is all here and doesn't start: loads it again from the same second, once (what Next and
+    /// Previous did by hand on 25 December). The second time it stops with an error; Play tries again.
+    private func recover(_ reason: String, error: Error?) {
+        guard let song = current, errorText == nil else { return }
+        let time = clock.time
+        Log.error("player", "\(reason) \(song.id) at \(Int(time)) s, \(reloaded ? "again, giving up" : "loading it again"): "
+            + "\(error.map { "\($0)" } ?? "no error"); item \(player.currentItem?.status.rawValue ?? -1), "
+            + "waiting for \(player.reasonForWaitingToPlay?.rawValue ?? "-"), "
+            + "buffered \(player.currentItem?.loadedTimeRanges.map { Int($0.timeRangeValue.end.seconds) } ?? []) s, "
+            + "requests open \(streamLoader?.openRequests ?? 0), "
+            + "output \(AVAudioSession.sharedInstance().currentRoute.outputs.map(\.portType.rawValue))")
+        if sampleFailed() { return }
+        if reloaded {
+            pause()
+            isLoading = false
+            errorText = error?.localizedDescription ?? String(localized: "The song didn't start. Tap Play to try again.")
+            return
+        }
+        let heard = listen
+        loadCurrent(autoPlay: wantsPlayback, startTime: time, again: true)
+        listen = heard   // the same listen goes on: it counts once
+    }
+
     /// Follows how the song comes from Telegram until it has come whole.
     private func watchStream(of song: Song) {
         streamWatch?.cancel()
@@ -679,6 +723,8 @@ final class PlayerController: ObservableObject {
                 let done = local?.bool("is_downloading_completed") ?? false
                 let loading = self.isLoading && self.errorText == nil
                 self.stream.update(ready: done ? size : local?.int64("downloaded_size") ?? 0, size: size, loading: loading)
+                // The second time longer: a slow AirPlay speaker may be what it waits for.
+                if self.stream.stuck >= (self.reloaded ? 15 : 3) { return self.recover("all here but not playing", error: nil) }
                 if !loading, done || self.errorText != nil { return }
             }
         }
@@ -807,10 +853,6 @@ final class PlayerController: ObservableObject {
         case .waitingToPlayAtSpecifiedRate:
             Log.info("player", "waiting: \(player.reasonForWaitingToPlay?.rawValue ?? "?")")
         @unknown default: break
-        }
-        if let item = player.currentItem, item.status == .failed {
-            Log.error("player", "item failed: \(item.error.map { "\($0)" } ?? "?")")
-            if sampleFailed() { return }
         }
         let playing = status != .paused
         let loading = status == .waitingToPlayAtSpecifiedRate || (player.currentItem == nil && current != nil && isLoading)

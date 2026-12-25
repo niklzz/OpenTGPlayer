@@ -1867,6 +1867,16 @@
         }
       }
     },
+    "The song didn't start. Tap Play to try again.": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Песня не запустилась. Нажмите «Играть», чтобы повторить."
+          }
+        }
+      }
+    },
     "Telegram isn't responding": {
       "localizations": {
         "ru": {

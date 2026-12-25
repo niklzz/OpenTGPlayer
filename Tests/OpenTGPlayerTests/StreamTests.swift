@@ -114,6 +114,20 @@ final class StreamTests: XCTestCase {
         XCTAssertEqual(status.share, 0.25)
     }
 
+    func testASongAllHereThatDoesNotPlayIsStuckNotSilent() {
+        let status = StreamStatus(), start = Date()
+        status.update(ready: 150, size: 200, loading: true, now: start)
+        status.update(ready: 150, size: 200, loading: true, now: start + 5)
+        XCTAssertEqual(status.stuck, 0)   // Telegram's bytes are what it waits for
+        status.update(ready: 200, size: 200, loading: true, now: start + 6)
+        XCTAssertEqual(status.stuck, 0)
+        status.update(ready: 200, size: 200, loading: true, now: start + 15)
+        XCTAssertEqual(status.stuck, 9, accuracy: 0.01)
+        XCTAssertFalse(status.silent)
+        status.update(ready: 200, size: 200, loading: false, now: start + 16)
+        XCTAssertEqual(status.stuck, 0)
+    }
+
     private func assertOpens(_ id: Int, within seconds: Int = 3) async throws {
         let loader = TelegramStreamLoader(fileId: id, size: size, contentType: "com.microsoft.waveform-audio")
         let asset = AVURLAsset(url: URL(string: "\(TelegramStreamLoader.scheme)://song/\(id).wav")!)

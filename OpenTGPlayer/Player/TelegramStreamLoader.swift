@@ -62,6 +62,9 @@ final class TelegramStreamLoader: NSObject, AVAssetResourceLoaderDelegate {
         lock.withLock { _ = tasks.removeValue(forKey: key) }
     }
 
+    /// Requests of the player not answered in full yet (for the log).
+    var openRequests: Int { lock.withLock { tasks.count } }
+
     func cancelAll() {
         let all = lock.withLock { () -> [Task<Void, Never>] in
             let values = Array(tasks.values)

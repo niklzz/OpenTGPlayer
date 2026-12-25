@@ -84,7 +84,7 @@ struct NowPlayingView: View {
                     .padding(.bottom, 8)
             }
 
-            PlaybackProgress(clock: player.clock, source: source(song))
+            PlaybackProgress(clock: player.clock, stream: player.stream, source: source(song))
             controls
                 .padding(.vertical, 18)
             VolumeSlider()
@@ -342,7 +342,7 @@ struct NowPlayingView: View {
     private func source(_ song: Song) -> String {
         if let sample = song.sample { return sample.id < 0 ? String(localized: "Sample · Deezer") : String(localized: "Sample · iTunes") }
         if song.isDownloaded { return String(localized: "↓ On iPhone") }
-        return player.isLoading ? String(localized: "Loading…") : String(localized: "From TG")
+        return String(localized: "From TG")
     }
 
     private var controls: some View {
@@ -354,15 +354,7 @@ struct NowPlayingView: View {
             .accessibilityLabel("Previous Song")
             Spacer()
             Button { player.togglePlay() } label: {
-                ZStack {
-                    if player.isLoading && !player.isPlaying {
-                        ProgressView().tint(.white).scaleEffect(1.6)
-                    } else {
-                        PlayPauseIcon(isPlaying: player.isPlaying)
-                            .font(.system(size: 50))
-                    }
-                }
-                .frame(width: 70, height: 70)
+                PlayButtonFace(stream: player.stream).frame(width: 70, height: 70)
             }
             .buttonStyle(HaloButtonStyle())
             .accessibilityLabel(player.isPlaying ? "Pause" : "Play")
@@ -427,9 +419,27 @@ private struct CoverSlots: PreferenceKey {
     }
 }
 
-/// The scrubber with elapsed and remaining time.
+/// Play or pause, or a spinner while the song waits for its bytes (a tap still pauses).
+private struct PlayButtonFace: View {
+    @ObservedObject var stream: StreamStatus
+    @EnvironmentObject private var player: PlayerController
+
+    var body: some View {
+        ZStack {
+            if stream.waiting || (player.isLoading && !player.isPlaying) {
+                ProgressView().tint(.white).scaleEffect(1.6)
+            } else {
+                PlayPauseIcon(isPlaying: player.isPlaying)
+                    .font(.system(size: 50))
+            }
+        }
+    }
+}
+
+/// The scrubber with elapsed and remaining time; grey: how much has come from Telegram.
 struct PlaybackProgress: View {
     @ObservedObject var clock: PlaybackClock
+    @ObservedObject var stream: StreamStatus
     var source: String? = nil
     @EnvironmentObject private var player: PlayerController
     @State private var scrubbing: Double?
@@ -442,6 +452,9 @@ struct PlaybackProgress: View {
             GeometryReader { geometry in
                 ZStack(alignment: .leading) {
                     Capsule().fill(Color.white.opacity(0.25))
+                    Capsule().fill(Color.white.opacity(0.3))
+                        .frame(width: geometry.size.width * (stream.share ?? 0))
+                        .animation(.easeOut(duration: 0.5), value: stream.share)
                     Capsule().fill(Color.white.opacity(scrubbing == nil ? 0.85 : 1))
                         .frame(width: geometry.size.width * fraction)
                 }
@@ -465,7 +478,7 @@ struct PlaybackProgress: View {
             HStack {
                 Text(Format.time(time))
                 Spacer()
-                if let source { Text(source) }
+                if let label = stream.text ?? source { Text(label) }
                 Spacer()
                 Text("-" + Format.time(max(duration - time, 0)))
             }

@@ -82,6 +82,9 @@ actor StreamSession {
     private var counter = 0
     private static let chunk: Int64 = 256 * 1024
     private static let patience = 120.0
+    /// Seconds without the needed bytes before the download is asked for anew; doubles each time, so a slow network
+    /// still gets its parts through.
+    private var nudgeAfter = 3.0
 
     init(fileId: Int, size: Int64) {
         self.fileId = fileId
@@ -115,10 +118,19 @@ actor StreamSession {
             if waiting.max() == me {
                 if !downloadCovers(position) { await TGApi.startDownload(fileId: fileId, offset: position) }
             }
-            if await !FileHub.shared.waitForChange(fileId, after: seen, timeout: 4) {
-                // Nothing for 4 s: what we know may be out of date, so ask.
+            let waited = Date().timeIntervalSince(lastBytes)
+            // By the clock too: the other parts may keep coming while this one doesn't.
+            if waiting.max() == me, waited >= nudgeAfter {
+                Log.warn("stream", "file \(fileId): no bytes at \(position) for \(String(format: "%.1f", waited)) s, asking anew")
+                nudgeAfter = waited * 2
+                await restartDownload(at: position)
+                continue
+            }
+            let timeout = waiting.max() == me ? min(4, max(0.1, nudgeAfter - waited)) : 4
+            if await !FileHub.shared.waitForChange(fileId, after: seen, timeout: timeout) {
+                // Silence: what we know may be out of date, so ask.
                 let local = await TGApi.getFile(fileId)?.object("local")
-                Log.warn("stream", "file \(fileId): no bytes at \(position) for 4 s, \(available) ready, "
+                Log.warn("stream", "file \(fileId): silence at \(position), \(available) ready, "
                     + "\(local?.int64("downloaded_size") ?? 0) of \(size) downloaded, active \(local?.bool("is_downloading_active") ?? false)")
             }
             // By the clock, not by the number of waits: while other parts of the file arrive there are a hundred
@@ -130,6 +142,15 @@ actor StreamSession {
             }
         }
         if !request.isCancelled { request.finishLoading() }
+    }
+
+    /// Drops the requests Telegram hasn't answered and sends them again; what has come stays. On connections just opened
+    /// the first part of a big song came only after 31 s (23 and 24 December). Most likely Telegram waited for TDLib's
+    /// acknowledgements: they go every 30 s unless something else is sent, and once every part was asked for, nothing was.
+    private func restartDownload(at position: Int64) async {
+        await TGApi.cancelDownload(fileId: fileId)
+        if Task.isCancelled { return }
+        await TGApi.startDownload(fileId: fileId, offset: position)
     }
 
     /// Bytes from the file where we know it; if they can't be read there, from where TDLib says it is now

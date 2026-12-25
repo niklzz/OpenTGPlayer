@@ -12,6 +12,55 @@ final class PlaybackClock: ObservableObject {
     @Published var time: Double = 0
 }
 
+/// How a song comes from Telegram (docs/mockups/stream-progress.html), kept apart like the clock.
+@MainActor
+final class StreamStatus: ObservableObject {
+    /// How much of the song has come, 0…1 in whole percents; nil: it doesn't come from Telegram.
+    @Published private(set) var share: Double?
+    /// The song should play but waits for its bytes.
+    @Published private(set) var waiting = false
+    /// It waits, and nothing has come for a while.
+    @Published private(set) var silent = false
+
+    static let silence = 8.0
+    private var wasLoading = false
+    private var lastReady: Int64 = -1
+    private var lastChange = Date()
+
+    /// What to show in place of the source or the artist while the song waits.
+    var text: String? {
+        guard waiting else { return nil }
+        if silent { return String(localized: "Telegram isn't responding") }
+        guard let share, share > 0 else { return String(localized: "Loading…") }
+        return String(localized: "Loading \(Int((share * 100).rounded()))%")
+    }
+
+    func reset() {
+        wasLoading = false
+        lastReady = -1
+        lastChange = Date()
+        show(share: nil, waiting: false, silent: false)
+    }
+
+    /// Fed every half a second. A wait shows from its second tick on, so a quick start doesn't flash.
+    func update(ready: Int64, size: Int64, loading: Bool, now: Date = Date()) {
+        if ready != lastReady || !loading {
+            lastReady = ready
+            lastChange = now
+        }
+        let waits = loading && wasLoading
+        wasLoading = loading
+        show(share: size > 0 ? min(1, (Double(ready) / Double(size) * 100).rounded(.down) / 100) : nil,
+             waiting: waits, silent: waits && now.timeIntervalSince(lastChange) >= Self.silence)
+    }
+
+    private func show(share: Double?, waiting: Bool, silent: Bool) {   // only what changed: each one redraws
+        if self.share != share { self.share = share }
+        if self.waiting != waiting { self.waiting = waiting }
+        if self.silent != silent { self.silent = silent }
+    }
+}
+
 /// One place in the queue. The same song can be queued twice: each copy is its own entry, moved and removed alone.
 struct QueueEntry: Identifiable, Equatable {
     let id: Int
@@ -120,6 +169,8 @@ final class PlayerController: ObservableObject {
     @Published var errorText: String?
 
     let clock = PlaybackClock()
+    let stream = StreamStatus()
+    private var streamWatch: Task<Void, Never>?
 
     private let player = AVPlayer()
     private var timeObserver: Any?
@@ -390,6 +441,8 @@ final class PlayerController: ObservableObject {
             heardThrough = false
             LibraryStore.shared.playerLeft(playing: nil)
             isLoading = false
+            streamWatch?.cancel()
+            stream.reset()
             clock.time = 0
             duration = 0
             errorText = nil
@@ -504,6 +557,7 @@ final class PlayerController: ObservableObject {
         wantsPlayback = playing
         isPlaying = playing
         isLoading = false
+        stream.reset()
         errorText = nil
         duration = songs.indices.contains(start) ? Double(songs[start].duration) : 0
         clock.time = time
@@ -574,6 +628,7 @@ final class PlayerController: ObservableObject {
         artwork = nil
         updateNowPlaying()
         loadArtwork(for: song, token: token)
+        watchStream(of: song)
 
         Task {
             do {
@@ -605,6 +660,26 @@ final class PlayerController: ObservableObject {
                     state.index += 1
                     loadCurrent(autoPlay: true)
                 }
+            }
+        }
+    }
+
+    /// Follows how the song comes from Telegram until it has come whole.
+    private func watchStream(of song: Song) {
+        streamWatch?.cancel()
+        stream.reset()
+        guard !song.isSample, LibraryStore.shared.localURL(for: song) == nil else { return }
+        streamWatch = Task { [weak self] in
+            while true {
+                try? await Task.sleep(nanoseconds: 500_000_000)
+                guard let self, !Task.isCancelled else { return }
+                let file = self.currentFileId.flatMap { FileHub.shared.file($0) }
+                let local = file?.object("local")
+                let size = max(file?.int64("size") ?? 0, file?.int64("expected_size") ?? 0)
+                let done = local?.bool("is_downloading_completed") ?? false
+                let loading = self.isLoading && self.errorText == nil
+                self.stream.update(ready: done ? size : local?.int64("downloaded_size") ?? 0, size: size, loading: loading)
+                if !loading, done || self.errorText != nil { return }
             }
         }
     }

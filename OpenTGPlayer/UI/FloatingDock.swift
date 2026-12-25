@@ -78,6 +78,7 @@ struct MiniPlayerBar: View {
     @Binding var requestsOpen: Bool
     var onOpen: () -> Void
     @EnvironmentObject private var player: PlayerController
+    @ObservedObject private var stream = PlayerController.shared.stream
 
     var body: some View {
         if let song = player.current {
@@ -92,7 +93,7 @@ struct MiniPlayerBar: View {
                             .accessibilityIdentifier("miniTitle")
                         if song.isSample { SampleTag() }
                     }
-                    Text(player.errorText ?? song.displayArtist)
+                    Text(player.errorText ?? stream.text ?? song.displayArtist)
                         .font(.system(size: 13))
                         .foregroundColor(player.errorText == nil ? .fg2 : .accent)
                         .lineLimit(1)
@@ -107,7 +108,7 @@ struct MiniPlayerBar: View {
                 }
                 Button { player.togglePlay() } label: {
                     ZStack {
-                        if player.isLoading && !player.isPlaying {
+                        if stream.waiting || (player.isLoading && !player.isPlaying) {
                             ProgressView()
                         } else {
                             Image(systemName: player.isPlaying ? "pause.fill" : "play.fill").font(.system(size: 21))
@@ -128,7 +129,7 @@ struct MiniPlayerBar: View {
             .padding(.trailing, 6)
             .frame(height: 60)
             .background(Color.mini)
-            .overlay(alignment: .bottom) { MiniProgress(clock: player.clock, duration: player.duration) }
+            .overlay(alignment: .bottom) { MiniProgress(clock: player.clock, stream: stream, duration: player.duration) }
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color.hairline, lineWidth: 0.5))
             .zoomSource(corner: 14)
@@ -142,16 +143,23 @@ struct MiniPlayerBar: View {
     }
 }
 
-/// The thin accent line along the mini player's bottom; only it redraws as the song plays.
+/// The thin accent line along the mini player's bottom, over a grey one of what has come from Telegram; only it
+/// redraws as the song plays.
 private struct MiniProgress: View {
     @ObservedObject var clock: PlaybackClock
+    @ObservedObject var stream: StreamStatus
     let duration: Double
 
     var body: some View {
         GeometryReader { geometry in
-            Rectangle().fill(Color.accent)
-                .frame(width: geometry.size.width * (duration > 0 ? CGFloat(min(1, max(0, clock.time / duration))) : 0), height: 2)
-                .frame(maxHeight: .infinity, alignment: .bottom)
+            ZStack(alignment: .leading) {
+                Rectangle().fill(Color.fg.opacity(0.42))
+                    .frame(width: geometry.size.width * (stream.share ?? 0), height: 2)
+                    .animation(.easeOut(duration: 0.5), value: stream.share)
+                Rectangle().fill(Color.accent)
+                    .frame(width: geometry.size.width * (duration > 0 ? CGFloat(min(1, max(0, clock.time / duration))) : 0), height: 2)
+            }
+            .frame(maxHeight: .infinity, alignment: .bottom)
         }
     }
 }
